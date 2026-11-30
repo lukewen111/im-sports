@@ -10,10 +10,14 @@ import type { ChannelType } from '#/features/channels/channel-data';
 
 import { channelMeta } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
+import {
+  isMessengerWindowExpired, messengerConnectionBrokenText, messengerRecallConnectionText,
+  messengerRecallDeletedText, messengerRecallExpiredText, messengerReplyExpiredText,
+} from '#/features/channels/messenger-rules';
 import { useDemoServiceStore } from '#/features/service/demo-store';
 import { usePrototypeAccess } from '#/features/team/access-store';
 import { useTeamStore } from '#/features/team/team-store';
-import ChannelGlyph from '../channels/ChannelGlyph.vue';
+import ChannelBrandIcon from '#/features/channels/ChannelBrandIcon.vue';
 import type { ProfileIdentity } from '../personal/profile-identity';
 import { resolveProfileIdentity } from '../personal/profile-identity';
 import CustomerDetail from '#/features/customer-detail/CustomerDetail.vue';
@@ -318,7 +322,32 @@ function typeOf(session: DemoSession): ChannelType {
   return store.sessionChannelType(session) || 'web-widget';
 }
 const channelDeleted = computed(() => Boolean(active.value && channels.deletedChannelSnapshots.some((item) => item.id === active.value?.channelId)));
-const canSend = computed(() => Boolean(active.value && info.value?.channelEnabled && active.value.assigneeId === access.currentId && active.value.assigneeKind === 'human' && active.value.status === 'active'));
+const activeChannel = computed(() => (active.value ? channels.channels.find((item) => item.id === active.value?.channelId) : undefined));
+const isMessengerSession = computed(() => sessionChannelType.value === 'messenger');
+const messengerConnectionBroken = computed(() => isMessengerSession.value && activeChannel.value?.connectionStatus !== 'connected');
+const messengerWindowExpired = computed(() => Boolean(active.value && isMessengerSession.value && isMessengerWindowExpired(active.value)));
+const canSend = computed(() => {
+  const session = active.value;
+  if (!session || !info.value) return false;
+  const base = session.assigneeId === access.currentId && session.assigneeKind === 'human' && session.status === 'active';
+  if (!base) return false;
+  if (isMessengerSession.value) {
+    // Messenger：连接正常且在 24 小时窗口内才可发送；停用不影响已有会话收发
+    return !channelDeleted.value && messengerConnectionBroken.value === false && !messengerWindowExpired.value;
+  }
+  return info.value.channelEnabled;
+});
+/** 输入区提示：按 PRD 原文列出当前命中的全部条件，不排优先级、不新增文案 */
+const composerNotes = computed<string[]>(() => {
+  if (!active.value || channelDeleted.value) return [];
+  if (isMessengerSession.value) {
+    const notes: string[] = [];
+    if (messengerConnectionBroken.value) notes.push(messengerConnectionBrokenText);
+    if (messengerWindowExpired.value) notes.push(messengerReplyExpiredText);
+    return notes;
+  }
+  return canSend.value ? [] : ['渠道已停用，暂不可回复，历史消息仍可查看。'];
+});
 const onlineState = computed<'offline' | 'online' | undefined>(() => {
   if (!active.value || !customer.value) return undefined;
   // 仅 Web 渠道能较可靠地给出在线状态；Telegram 不虚构。
@@ -412,12 +441,22 @@ function takeover() {
 }
 
 /* 已结束会话按 PRD「回聊 / 去聊天」互斥入口：有关联未结束会话时去聊天，否则创建新的正式人工会话 */
+const messengerRecallBlock = computed(() => {
+  const session = active.value;
+  if (!session || session.status !== 'ended' || sessionChannelType.value !== 'messenger') return undefined;
+  const channel = channels.channels.find((item) => item.id === session.channelId);
+  if (!channel) return { disabled: false, message: messengerRecallDeletedText };
+  if (channel.connectionStatus !== 'connected') return { disabled: false, message: messengerRecallConnectionText };
+  if (isMessengerWindowExpired(session)) return { disabled: true, message: messengerRecallExpiredText };
+  return undefined;
+});
 const recallBar = computed(() => {
   const session = active.value;
   if (!session || session.status !== 'ended') return undefined;
   const unfinished = store.sessions.find((item) => item.customerId === session.customerId && item.status !== 'ended');
-  if (unfinished) return { action: 'chat' as const, label: '去聊天' };
-  return { action: 'recall' as const, label: '回聊' };
+  if (unfinished) return { action: 'chat' as const, disabled: false, hint: '', label: '去聊天' };
+  const block = messengerRecallBlock.value;
+  return { action: 'recall' as const, disabled: Boolean(block?.disabled), hint: block?.message || '', label: '回聊' };
 });
 function recallAction() {
   const session = active.value;
@@ -427,6 +466,9 @@ function recallAction() {
     selectSession(unfinished);
     return;
   }
+  const block = messengerRecallBlock.value;
+  if (block?.disabled) return ElMessage.warning(block.message);
+  if (block?.message) return ElMessage.error(block.message);
   if (!access.permissions.recall) return ElMessage.warning('暂无权限发起回聊');
   if (!access.current?.online || !store.settingsFor(access.currentId).accepting) return ElMessage.warning('请先开启「接受聊天」');
   const channelId = session.channelId || customer.value?.sourceChannelId;
@@ -784,9 +826,17 @@ function mediaUrl(message: DemoMessage) {
 function mediaCover(message: DemoMessage) {
   return message.attachment?.coverUrl || message.attachment?.url || '';
 }
+/* 媒体加载失败：按消息 id 记录，气泡保留并展示失败文案 */
+const failedMedia = ref<Record<string, boolean>>({});
+function mediaFailed(message: DemoMessage) {
+  return Boolean(failedMedia.value[message.id]);
+}
+function markMediaFailed(message: DemoMessage) {
+  failedMedia.value[message.id] = true;
+}
 function openPreview(message: DemoMessage) {
   const url = message.attachment?.url;
-  if (!url || !isMedia(message)) return;
+  if (!url || !isMedia(message) || mediaFailed(message)) return;
   previewScale.value = 1;
   previewMedia.value = { kind: message.attachment?.kind || (message.kind === 'video' ? 'video' : 'image'), name: message.attachment?.name, url };
 }
@@ -997,7 +1047,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           >
             <span class="conv-avatar-wrap">
               <i class="conv-avatar" :style="avatarStyle(identityOfCustomer(session.customerId))"><img v-if="identityOfCustomer(session.customerId).avatarUrl" :src="identityOfCustomer(session.customerId).avatarUrl" alt="" /><template v-else>{{ identityOfCustomer(session.customerId).initial }}</template></i>
-              <span v-if="store.sessionChannelType(session)" class="conv-channel-badge"><ChannelGlyph :type="typeOf(session)" /></span>
+              <span v-if="store.sessionChannelType(session)" class="conv-channel-badge"><ChannelBrandIcon :size="14" :type="typeOf(session)" /></span>
             </span>
             <span class="conv-body">
               <span class="conv-top">
@@ -1044,7 +1094,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             </div>
             <div class="head-meta">
               <span class="channel-chip" v-if="sessionChannelType">
-                <ChannelGlyph :type="activeChannelType" />
+                <ChannelBrandIcon :size="18" :type="activeChannelType" />
                 {{ info?.channelName || '已删除渠道' }}
               </span>
               <span v-if="channelDeleted" class="channel-warning">渠道已删除，仅可查看</span>
@@ -1084,15 +1134,19 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             <div class="msg-main">
               <span class="msg-sender">{{ senderLabel(message) }}</span>
               <div class="bubble-shell">
-                <div :class="['bubble', bubbleClass(message), { 'has-media': isMedia(message) }]">
-                  <button v-if="message.kind === 'image'" type="button" class="media-card is-image" :aria-label="`查看图片 ${message.attachment?.name || ''}`" @click="openPreview(message)">
-                    <img v-if="mediaUrl(message)" :src="mediaUrl(message)" :alt="message.attachment?.name || '图片'" />
+                <div :class="['bubble', bubbleClass(message), { 'has-media': isMedia(message), 'is-sticker': message.kind === 'sticker' }]">
+                  <button v-if="message.kind === 'image'" type="button" class="media-card is-image" :aria-label="`查看图片 ${message.attachment?.name || ''}`" :disabled="mediaFailed(message)" @click="openPreview(message)">
+                    <img v-if="mediaUrl(message) && !mediaFailed(message)" :src="mediaUrl(message)" :alt="message.attachment?.name || '图片'" @error="markMediaFailed(message)" />
+                    <span v-else-if="mediaFailed(message)" class="media-failed">媒体加载失败。</span>
                     <span v-else class="media-fallback">图片 · {{ message.attachment?.name || '未命名' }}</span>
                   </button>
-                  <button v-else-if="message.kind === 'video'" type="button" class="media-card is-video" :aria-label="`播放视频 ${message.attachment?.name || ''}`" @click="openPreview(message)">
-                    <img v-if="mediaCover(message)" class="media-cover" :src="mediaCover(message)" :alt="message.attachment?.name || '视频封面'" />
-                    <span class="media-play"><i></i></span>
-                    <span class="media-duration">{{ formatDuration(message.attachment?.durationSec) }}</span>
+                  <button v-else-if="message.kind === 'video'" type="button" class="media-card is-video" :aria-label="`播放视频 ${message.attachment?.name || ''}`" :disabled="mediaFailed(message)" @click="openPreview(message)">
+                    <img v-if="mediaCover(message) && !mediaFailed(message)" class="media-cover" :src="mediaCover(message)" :alt="message.attachment?.name || '视频封面'" @error="markMediaFailed(message)" />
+                    <span v-if="mediaFailed(message)" class="media-failed">媒体加载失败。</span>
+                    <template v-else>
+                      <span class="media-play"><i></i></span>
+                      <span class="media-duration">{{ formatDuration(message.attachment?.durationSec) }}</span>
+                    </template>
                   </button>
                   <div v-else-if="message.kind === 'attachment'" class="attachment-card">
                     <span class="attachment-icon">附件</span>
@@ -1102,6 +1156,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
                       <small>{{ formatFileSize(message.attachment?.size) }}</small>
                     </div>
                   </div>
+                  <div v-else-if="message.kind === 'sticker'" class="bubble-sticker" :aria-label="`贴纸 ${message.content || ''}`">{{ message.content || '👍' }}</div>
+                  <p v-else-if="message.kind === 'unsupported'" class="bubble-unsupported">暂不支持展示此类型的消息。</p>
                   <div v-else-if="messageMode(message) === 'bilingual'" class="bubble-text bubble-bilingual">
                     <p class="bubble-line">{{ message.content }}</p>
                     <span class="bubble-divider" aria-hidden="true"></span>
@@ -1141,8 +1197,11 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       </section>
 
       <footer v-if="active.status === 'ended'" class="recall-bar">
-        <div class="recall-copy"><p>已结束的会话</p></div>
-        <ElButton class="ui-btn-secondary recall-btn" @click="recallAction">{{ recallBar?.label }}</ElButton>
+        <div class="recall-copy">
+          <p>已结束的会话</p>
+          <small v-if="recallBar?.disabled" class="recall-hint">{{ recallBar.hint }}</small>
+        </div>
+        <ElButton class="ui-btn-secondary recall-btn" :disabled="recallBar?.disabled" @click="recallAction">{{ recallBar?.label }}</ElButton>
       </footer>
       <footer v-else-if="isMineActive" class="composer">
         <div v-if="transPreviewVisible" class="trans-preview">
@@ -1204,7 +1263,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           </div>
         </div>
         <input ref="fileInput" class="hidden-file" type="file" accept="image/*,video/*" multiple @change="onFilePicked" />
-        <small v-if="!canSend && !channelDeleted" class="composer-note">渠道已停用，暂不可回复，历史消息仍可查看。</small>
+        <small v-for="note in composerNotes" :key="note" class="composer-note">{{ note }}</small>
       </footer>
       <footer v-else class="takeover-bar">
         <p class="takeover-copy">{{ takeoverBar?.text }}</p>
@@ -1428,14 +1487,9 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
   border-radius: 50%;
   overflow: hidden;
 }
-.conv-channel-badge { position: absolute; right: -7px; bottom: -7px; z-index: 2; display: grid; width: 16px; height: 16px; place-items: center; overflow: hidden; background: #fff; border: 1px solid #ececed; border-radius: 50%; }
-/* 角标内不复用 36px 大图标再缩放，直接给 12px 尺寸，避免缩放后偏移被圆环裁掉 */
-.conv-channel-badge :deep(.channel-glyph) { position: absolute; top: 50%; left: 50%; width: 12px; height: 12px; overflow: visible; background: transparent; border: 0; border-radius: 0; transform: translate(-50%, -50%); }
-.conv-channel-badge :deep(.q-icon) { width: 12px !important; height: 12px !important; }
-.conv-channel-badge :deep(.telegram-brand-icon) { width: 12px; height: 12px; }
-.conv-channel-badge :deep(.channel-glyph.is-telegram) { color: #229ed9; }
-.conv-channel-badge :deep(.channel-glyph.is-web-widget) { color: #131317; }
-.conv-channel-badge :deep(.channel-glyph.is-chat-page) { color: #3b5bdb; }
+.conv-channel-badge { position: absolute; right: -7px; bottom: -7px; z-index: 2; display: grid; width: 18px; height: 18px; place-items: center; overflow: hidden; background: #fff; border: 1px solid #ececed; border-radius: 50%; }
+/* 聊天相关位置统一使用品牌彩色图标，角标内直接给 14px，避免缩放后被圆环裁掉 */
+.conv-channel-badge :deep(.channel-brand-icon) { width: 14px; height: 14px; }
 .conv-avatar img, .head-avatar img, .msg-avatar img, .summary-avatar img, .client-preview header i img, .client-msg i img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 .conv-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .conv-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
@@ -1511,8 +1565,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .status-pill { padding: 2px 8px; font-size: 11px; color: var(--ink-2); background: var(--surface-muted); border-radius: 999px; }
 .channel-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; overflow: hidden; color: var(--ink-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.channel-chip :deep(.channel-glyph) { width: 20px; height: 20px; border: 0; background: #f5f5f5; }
-.channel-chip :deep(.channel-glyph svg) { width: 15px; height: 15px; }
+.channel-chip :deep(.channel-brand-icon) { width: 18px; height: 18px; }
 .team-chip { color: var(--ink-3); font-size: 12px; }
 .channel-warning { color: var(--danger); font-size: 12px; }
 .head-actions { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
@@ -1525,7 +1578,6 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .transfer-select :deep(.el-select__wrapper) { min-height: 32px; }
 
 .messages { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 0; padding: 18px 20px; overflow: auto; background: #fff; }
-.messages::before { content: ''; margin-top: auto; }
 .messages-empty { margin: auto; padding: 40px 0; color: var(--ink-3); font-size: 12px; text-align: center; }
 .system-event { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
 .system-event.is-plain { justify-content: center; margin: 10px 0; }
@@ -1556,6 +1608,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .bubble { padding: 12px 16px; color: #131317; background: #f3f3f3; border-radius: 16px; }
 .bubble.is-me, .bubble.is-agent, .bubble.is-ai { background: #f7f4ff; }
 .bubble-text { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble-sticker { display: grid; width: 96px; height: 96px; place-items: center; font-size: 52px; line-height: 1; }
+.bubble-unsupported { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.55; }
 /* 双语：同一个气泡内原文在上、浅色分隔线、译文在下 */
 .bubble-bilingual { display: grid; gap: 8px; }
 .bubble-line { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1576,6 +1630,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .failed-text { color: var(--danger); }
 .msg-row.is-failed .bubble { border: 1px solid rgb(202 0 5 / 28%); }
 .bubble.has-media { padding: 6px; }
+/* 贴纸与图片/视频一致：气泡内边距收敛到 6px，避免 12/16 的文本内距把表情撑成空心块 */
+.bubble.is-sticker { padding: 6px; }
 .media-card { position: relative; display: block; padding: 0; overflow: hidden; cursor: zoom-in; background: #ececee; border: 0; border-radius: 12px; }
 .media-card.is-image img { display: block; width: auto; max-width: 240px; max-height: 240px; min-width: 120px; object-fit: cover; }
 .media-card.is-video { width: 280px; max-width: 100%; }
@@ -1596,6 +1652,9 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .media-zoom span { min-width: 46px; color: #fff; font-size: 12px; text-align: center; }
 .media-zoom .media-zoom-reset { width: auto; padding: 0 10px; font-size: 12px; }
 .media-fallback { color: var(--ink-2); font-size: 12px; }
+/* 媒体加载失败：保留气泡与占位块，仅展示失败文案；失败后不可再打开预览 */
+.media-failed { display: grid; min-width: 160px; min-height: 88px; place-items: center; padding: 16px; color: var(--ink-3); font-size: 12px; line-height: 1.5; }
+.media-card:disabled { cursor: default; }
 .attachment-card { display: flex; gap: 8px; align-items: center; min-width: 150px; }
 .attachment-icon { display: grid; flex: 0 0 auto; width: 30px; height: 30px; place-items: center; color: var(--ink-2); font-size: 10px; background: rgb(19 19 23 / 6%); border-radius: 8px; }
 .attachment-name { display: block; overflow: hidden; color: inherit; font-size: 12px; font-weight: 500; text-decoration: none; text-overflow: ellipsis; }
@@ -1645,8 +1704,9 @@ a.attachment-name { text-decoration: underline; }
 .takeover-copy { max-width: 64%; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .takeover-btn { flex: 0 0 auto; min-width: 96px; }
 .recall-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; box-sizing: border-box; padding: 16px 18px; border-top: 1px solid var(--line); }
-.recall-copy { display: flex; align-items: center; min-width: 0; margin: 0; }
+.recall-copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; margin: 0; gap: 2px; }
 .recall-copy p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.recall-hint { color: var(--ink-3); font-size: 11px; line-height: 1.5; }
 .recall-btn { flex: 0 0 auto; min-width: 96px; }
 .transfer-list { display: grid; gap: 4px; }
 .transfer-row { display: flex; gap: 10px; align-items: center; width: 100%; padding: 10px; text-align: left; cursor: pointer; background: transparent; border: 0; border-radius: 10px; }

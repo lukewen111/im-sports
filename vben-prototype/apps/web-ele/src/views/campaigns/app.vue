@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElButton, ElMessage, ElTabPane, ElTabs } from 'element-plus';
 import QIcon from '#/components/q-icon/QIcon.vue';
 import ChannelGlyph from '#/views/channels/ChannelGlyph.vue';
-import { channelMeta, channelTypes } from '#/features/channels/channel-data';
+import { channelMeta, standardChannelTypes as channelTypes } from '#/features/channels/channel-data';
 import { usePrototypeAccess } from '#/features/team/access-store';
 import CampaignList from './CampaignList.vue';
 import CampaignEditor from './CampaignEditor.vue';

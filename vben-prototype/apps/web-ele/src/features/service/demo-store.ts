@@ -6,6 +6,9 @@ import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 
 import { useChannelStore } from '../channels/channel-store';
+import {
+  isMessengerWindowExpired, messengerConnectionBrokenText, messengerRecallConnectionText, messengerRecallExpiredText, messengerReplyExpiredText,
+} from '../channels/messenger-rules';
 import { DEFAULT_TEAM_ID } from '../team/team-constants';
 import { useTeamStore } from '../team/team-store';
 import { presetTranslations, seedCustomers, seedSessions } from './demo-seed';
@@ -14,9 +17,9 @@ import { corpusTranslation } from './translation-corpus';
 
 export type SessionStatus = 'active' | 'ended' | 'pending';
 export type MessageRole = 'agent' | 'ai' | 'customer' | 'system';
-export type MessageKind = 'attachment' | 'emoji' | 'image' | 'system' | 'text' | 'video';
+export type MessageKind = 'attachment' | 'emoji' | 'image' | 'sticker' | 'system' | 'text' | 'unsupported' | 'video';
 export type MessageStatus = 'failed' | 'sending' | 'sent';
-export type SystemEventType = 'assigned' | 'ended' | 'pending' | 'session-start';
+export type SystemEventType = 'assigned' | 'ended' | 'native' | 'pending' | 'session-start';
 
 export interface DemoTranslation {
   /** true 表示译文来自客服话术语料，false 表示命中预置词条；UI 据此保留翻译状态。 */
@@ -196,9 +199,9 @@ export interface NotificationState extends MemberNotificationSettings {
   lastTrigger?: NotificationTrigger;
 }
 
-// v9 译文缓存改为按目标语言多份并记录触发成员；升级 key 后旧数据直接丢弃，避免旧单槽译文遮住新种子。
-const KEY = 'im-support-vben:service-demo-v9';
-const LEGACY_KEYS = ['im-support-vben:service-demo-v8', 'im-support-vben:service-demo-v7', 'im-support-vben:service-demo-v6', 'im-support-vben:service-demo-v5', 'im-support-vben:service-demo-v4', 'im-support-vben:service-demo-v3', 'im-support-vben:service-demo-v2', 'im-support-vben:service-demo-v1'];
+// v14 补充 Messenger 媒体加载失败演示消息。
+const KEY = 'im-support-vben:service-demo-v14';
+const LEGACY_KEYS = ['im-support-vben:service-demo-v13', 'im-support-vben:service-demo-v12', 'im-support-vben:service-demo-v11', 'im-support-vben:service-demo-v10', 'im-support-vben:service-demo-v9', 'im-support-vben:service-demo-v8', 'im-support-vben:service-demo-v7', 'im-support-vben:service-demo-v6', 'im-support-vben:service-demo-v5', 'im-support-vben:service-demo-v4', 'im-support-vben:service-demo-v3', 'im-support-vben:service-demo-v2', 'im-support-vben:service-demo-v1'];
 const LANGUAGES = ['简体中文', '繁体中文', '英语', '越南语', '泰语', '高棉语', '缅甸语', '老挝语', '西班牙语'];
 const seedAutoMessages = (): AutoMessageSettings => ({
   assign: [{ content: 'Your session has been assigned to a customer service representative who will assist you shortly.', id: 'auto-assign-1', language: '英语' }],
@@ -558,7 +561,13 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (session.status !== 'active' || session.assigneeId !== memberId || session.assigneeKind !== 'human') return '仅当前接待人可以回复。';
     const channel = channelById(session.channelId);
     if (!channel) return '渠道已删除，当前无法发送消息。';
-    if (!channel.enabled) return '渠道已停用，当前无法发送消息。';
+    if (channel.type === 'messenger') {
+      // Messenger：连接异常与 24 小时回复窗口阻断发送；停用仅停止新进线，已有会话仍可收发。
+      if (channel.connectionStatus !== 'connected') return messengerConnectionBrokenText;
+      if (isMessengerWindowExpired(session)) return messengerReplyExpiredText;
+    } else if (!channel.enabled) {
+      return '渠道已停用，当前无法发送消息。';
+    }
     const text = content.trim();
     if (!text && !options.attachment) return '请输入消息。';
     const member = team.memberById(memberId);
@@ -582,6 +591,13 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (!channel) {
       const snapshot = channels.deletedChannelSnapshots.find((item) => item.id === channelId);
       return { code: 'channel-deleted', error: snapshot ? `客户原咨询渠道「${snapshot.name}」已删除，无法发起回聊。` : '客户原咨询渠道不存在或已删除，无法发起回聊。' };
+    }
+    if (channel.type === 'messenger') {
+      if (channel.connectionStatus !== 'connected') return { error: messengerRecallConnectionText };
+      const latest = sessions.value
+        .filter((item) => item.customerId === customerId && item.channelId === channelId)
+        .sort((left, right) => +new Date(right.endedAt || right.createdAt) - +new Date(left.endedAt || left.createdAt))[0];
+      if (latest && isMessengerWindowExpired(latest)) return { error: messengerRecallExpiredText };
     }
     const member = team.memberById(memberId);
     if (!member || member.kind !== 'human' || !member.enabled) return { code: 'member-unavailable', error: '当前成员不可发起回聊。' };

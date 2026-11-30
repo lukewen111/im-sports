@@ -19,6 +19,9 @@ import type { DemoCustomer, DemoSession } from '#/features/service/demo-store';
 
 import { channelMeta } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
+import {
+  isMessengerWindowExpired, messengerRecallConnectionText, messengerRecallExpiredText,
+} from '#/features/channels/messenger-rules';
 import CustomerDetail from '#/features/customer-detail/CustomerDetail.vue';
 import { useDemoServiceStore } from '#/features/service/demo-store';
 import { usePrototypeAccess } from '#/features/team/access-store';
@@ -33,8 +36,8 @@ const router = useRouter();
 
 const keyword = ref('');
 const channelType = ref<ChannelType | ''>('');
-/** 渠道筛选顺序按 PRD 列举：网站小部件 → 聊天页面 → Telegram（「全部渠道」在最前） */
-const filterChannelTypes: ChannelType[] = ['web-widget', 'chat-page', 'telegram'];
+/** 渠道筛选顺序按 PRD 列举：网站小部件 → 聊天页面 → Telegram → Messenger（「全部渠道」在最前） */
+const filterChannelTypes: ChannelType[] = ['web-widget', 'chat-page', 'telegram', 'messenger'];
 const teamIds = ref<string[]>(access.visibleTeams.map((item) => item.id));
 const dateRange = ref<[string, string] | null>(null);
 const page = ref(1);
@@ -196,6 +199,19 @@ function goChat(session: DemoSession) {
   if (!canViewSession(session)) return ElMessage.warning('暂无权限查看该会话');
   void router.push(`/inbox?session=${session.id}`);
 }
+/** 回聊入口状态：Messenger 超窗置灰；连接异常/记录缺失保持可点击并给出 PRD 文案 */
+function recallBlock(customer: DemoCustomer) {
+  if (unfinishedOf(customer.id)) return { disabled: false, title: '' };
+  const channelId = visit.value?.sourceChannelId || customer.sourceChannelId;
+  const channel = channels.channels.find((item) => item.id === channelId);
+  if (!channel || channel.type !== 'messenger') return { disabled: false, title: '' };
+  if (channel.connectionStatus !== 'connected') return { disabled: false, title: messengerRecallConnectionText };
+  const latest = store.sessions
+    .filter((item) => item.customerId === customer.id && item.channelId === channelId)
+    .sort((left, right) => +new Date(right.endedAt || right.createdAt) - +new Date(left.endedAt || left.createdAt))[0];
+  if (latest && isMessengerWindowExpired(latest)) return { disabled: true, title: messengerRecallExpiredText };
+  return { disabled: false, title: '' };
+}
 function recallCustomer(customer: DemoCustomer) {
   recallError.value = '';
   if (!access.permissions.recall) {
@@ -210,6 +226,20 @@ function recallCustomer(customer: DemoCustomer) {
   if (!sourceChannelId) {
     recallError.value = '客户缺少原咨询渠道信息，无法回聊，也不会改用其他渠道。';
     return ElMessage.error(recallError.value);
+  }
+  const channel = channels.channels.find((item) => item.id === sourceChannelId);
+  if (channel?.type === 'messenger') {
+    if (channel.connectionStatus !== 'connected') {
+      recallError.value = messengerRecallConnectionText;
+      return ElMessage.error(recallError.value);
+    }
+    const latest = store.sessions
+      .filter((item) => item.customerId === customer.id && item.channelId === sourceChannelId)
+      .sort((left, right) => +new Date(right.endedAt || right.createdAt) - +new Date(left.endedAt || left.createdAt))[0];
+    if (latest && isMessengerWindowExpired(latest)) {
+      recallError.value = messengerRecallExpiredText;
+      return ElMessage.warning(recallError.value);
+    }
   }
   const result = store.recall(customer.id, sourceChannelId, access.currentId);
   if (result.code === 'channel-deleted') {
@@ -360,7 +390,7 @@ function rowClassName({ row }: { row: DemoCustomer }) {
           <ElTableColumn label="操作" width="88" fixed="right">
             <template #default="{ row }">
               <div class="row-actions" @click.stop>
-                <ElButton class="ui-btn-outline row-action-btn" @click="primaryAction(row)">
+                <ElButton class="ui-btn-outline row-action-btn" :disabled="recallBlock(row).disabled" :title="recallBlock(row).title" @click="primaryAction(row)">
                   {{ unfinishedOf(row.id) ? '去聊天' : '回聊' }}
                 </ElButton>
               </div>

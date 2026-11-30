@@ -69,6 +69,8 @@ interface TextStep {
   kind?: DemoMessage['kind'];
   language?: string;
   role: 'agent' | 'ai' | 'customer';
+  senderId?: string;
+  senderName?: string;
   translation?: string;
 }
 
@@ -127,6 +129,10 @@ const image = (name: string, size?: number, type = 'image/jpeg'): DemoAttachment
   const shot = SHOTS[shotKeyOf(name)];
   return { height: 909, kind: 'image', name: shot.name, size, type, url: shot.url, width: 720 };
 };
+/* 演示用坏图：地址无法解码，用于验证「媒体加载失败。」气泡 */
+const brokenImage = (name: string, size?: number): DemoAttachment => ({
+  height: 909, kind: 'image', name, size, type: 'image/jpeg', url: 'data:image/jpeg;base64,__broken_media__', width: 720,
+});
 const file = (name: string, size?: number, type = 'application/pdf'): DemoAttachment => {
   if (type.startsWith('video/') || name.endsWith('.mp4')) {
     const summary = /外挂/.test(name)
@@ -165,18 +171,22 @@ interface CustomerSeedInput {
 }
 
 const makeCustomer = (input: CustomerSeedInput): DemoCustomer => {
-  const accessInfo: DemoAccessInfo = {
-    browser: input.browser,
-    device: input.device,
-    durationSeconds: input.durationSeconds ?? seededValue(input.seed, 90, 900),
-    ip: `203.0.113.${seededValue(input.seed + 1, 10, 250)}`,
-    os: input.os,
-    referrer: input.referrer,
-  };
+  const isMessenger = input.channelType === 'messenger';
+  /* Messenger 客户来自主页私信，没有浏览器、设备、IP 与访问来源（PRD 4.2 按空值展示「-」） */
+  const accessInfo: DemoAccessInfo = isMessenger
+    ? { browser: '', device: '', durationSeconds: 0, ip: '', os: '', referrer: '' }
+    : {
+        browser: input.browser,
+        device: input.device,
+        durationSeconds: input.durationSeconds ?? seededValue(input.seed, 90, 900),
+        ip: `203.0.113.${seededValue(input.seed + 1, 10, 250)}`,
+        os: input.os,
+        referrer: input.referrer,
+      };
   return {
     accessInfo,
     avatar: undefined,
-    device: input.device,
+    device: isMessenger ? '' : input.device,
     email: input.email,
     firstVisitAt: at(input.firstVisitAgo),
     id: input.id,
@@ -218,6 +228,15 @@ export const seedCustomers: DemoCustomer[] = [
   makeCustomer({ browser: 'Telegram 11', channelId: TELEGRAM, channelType: 'telegram', device: '移动端', durationSeconds: 0, email: 'mai.tran@game.example.com', firstVisitAgo: 2700, id: 'customer-10018', lastVisitAgo: dayAgo(1, 16, 20), name: 'Mai Trần', os: 'iOS 18', phone: '', referrer: '', region: '越南·河内', remark: '越南玩家 · 封禁申诉', seed: 1018, visitCount: 2 }),
   makeCustomer({ browser: 'Chrome 128', channelId: WEB_WIDGET, channelType: 'web-widget', device: '移动端', durationSeconds: 340, email: 'yiketang@game.example.com', firstVisitAgo: 4200, id: 'customer-10019', lastVisitAgo: 39, name: '一颗糖', os: 'Android 13', phone: '', referrer: `${GAME_SITE}/download`, region: '中国·合肥', remark: '版本更新黑屏 · 区服 120', seed: 1019, visitCount: 2 }),
   makeCustomer({ browser: 'Safari 18', channelId: CHAT_PAGE, channelType: 'chat-page', device: '移动端', durationSeconds: 55, email: 'awei@game.example.com', firstVisitAgo: 40, id: 'customer-10020', lastVisitAgo: 40, name: '阿伟', os: 'iOS 18', phone: '', referrer: `${GAME_SITE}/account`, region: '中国·厦门', remark: '账号找回 · 待分配', seed: 1020, visitCount: 1 }),
+  /* Messenger 客户：主页私信接入，无浏览器与访问来源 */
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: 'aken@game.example.com', firstVisitAgo: 2880, id: 'customer-10021', lastVisitAgo: 6, name: '阿KEN', os: 'iOS 18', phone: '', referrer: '', region: '中国·香港', remark: 'Messenger 私信 · 订单未到账', seed: 1021, visitCount: 2 }),
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: '', firstVisitAgo: 720, id: 'customer-10022', lastVisitAgo: 12, name: 'Mook', os: 'Android 14', phone: '', referrer: '', region: '泰国·清迈', remark: 'Messenger 私信 · 主页原生端已介入', seed: 1022, visitCount: 1 }),
+  makeCustomer({ browser: 'Messenger 455', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '桌面端', durationSeconds: 0, email: 'xiaoshe@game.example.com', firstVisitAgo: 5400, id: 'customer-10023', lastVisitAgo: 1620, name: '小蛇', os: 'Windows 11', phone: '', referrer: '', region: '中国·深圳', remark: 'Messenger 私信 · 已超回复窗口', seed: 1023, visitCount: 3 }),
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-support', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: 'abang@game.example.com', firstVisitAgo: 960, id: 'customer-10024', lastVisitAgo: 8, name: '阿邦', os: 'Android 13', phone: '', referrer: '', region: '中国·东莞', remark: 'Messenger 私信 · 售后主页', seed: 1024, visitCount: 1 }),
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-sea', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: 'nadia@game.example.com', firstVisitAgo: 3300, id: 'customer-10025', lastVisitAgo: 15, name: 'Nadia', os: 'iOS 18', phone: '', referrer: '', region: '马来西亚·吉隆坡', remark: 'Messenger 私信 · 停用主页存量会话', seed: 1025, visitCount: 2 }),
+  makeCustomer({ browser: 'Messenger 455', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: '', firstVisitAgo: 10080, id: 'customer-10026', lastVisitAgo: dayAgo(3, 12, 0), name: 'Leo', os: 'Android 14', phone: '', referrer: '', region: '新加坡', remark: 'Messenger 私信 · 已结束会话', seed: 1026, visitCount: 1 }),
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: '', firstVisitAgo: 12, id: 'customer-10027', lastVisitAgo: 12, name: 'Tina', os: 'iOS 18', phone: '', referrer: '', region: '中国·上海', remark: 'Messenger 私信 · 待分配', seed: 1027, visitCount: 1 }),
+  makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: 'youzi@game.example.com', firstVisitAgo: 1440, id: 'customer-10028', lastVisitAgo: 7, name: '小柚子', os: 'Android 14', phone: '', referrer: '', region: '中国·广州', remark: 'Messenger 私信 · 窗口内人工接待', seed: 1028, visitCount: 2 }),
 ];
 
 /* ----------------------------------------------------------------------------
@@ -257,8 +276,8 @@ const buildMessage = (sessionId: string, step: TextStep, sentAt: string, index: 
     kind,
     originalLanguage: language,
     role: step.role,
-    senderId: isAi ? actor.aiId : isAgent ? actor.agentId : undefined,
-    senderName: isAi ? actor.aiName : isAgent ? actor.agentName : undefined,
+    senderId: step.senderId ?? (isAi ? actor.aiId : isAgent ? actor.agentId : undefined),
+    senderName: step.senderName ?? (isAi ? actor.aiName : isAgent ? actor.agentName : undefined),
     sentAt,
     status: step.failed ? 'failed' : 'sent',
     success: !step.failed,
@@ -328,7 +347,8 @@ interface SessionSeedInput {
 
 const defaultStartUrl = (channelType: ChannelType, customerId: string) => {
   if (channelType === 'chat-page') return `${GAME_SITE}/chat`;
-  if (channelType === 'telegram') return undefined;
+  // Telegram / Messenger 属于即时通讯渠道，没有页面访问来源（PRD 4.2 访问信息按空值展示）
+  if (channelType === 'telegram' || channelType === 'messenger') return undefined;
   return seedCustomers.find((customer) => customer.id === customerId)?.accessInfo?.referrer || GAME_SITE;
 };
 
@@ -363,6 +383,11 @@ const buildSession = (input: SessionSeedInput): DemoSession => {
 const WEB = { channelId: WEB_WIDGET, channelType: 'web-widget' as ChannelType, teamId: DEFAULT_TEAM_ID };
 const CHAT = { channelId: CHAT_PAGE, channelType: 'chat-page' as ChannelType, teamId: DEFAULT_TEAM_ID };
 const TG = { channelId: TELEGRAM, channelType: 'telegram' as ChannelType, teamId: '100002' };
+const MSG_OFFICIAL = { channelId: 'channel-messenger-imsports', channelType: 'messenger' as ChannelType, teamId: DEFAULT_TEAM_ID };
+const MSG_SUPPORT = { channelId: 'channel-messenger-support', channelType: 'messenger' as ChannelType, teamId: '100003' };
+const MSG_SEA = { channelId: 'channel-messenger-sea', channelType: 'messenger' as ChannelType, teamId: '100002' };
+/** Facebook 原生端人工消息：按成员消息方向展示，发送人统一标记为 Facebook */
+const facebookStep = (gap: number, content: string): TextStep => agentStep(gap, content, { senderName: 'Facebook' });
 
 const owner = { id: 'member-owner', kind: 'human' as const };
 const sophie = { id: 'member-sophie', kind: 'human' as const };
@@ -1043,6 +1068,90 @@ const seedSessionList: DemoSession[] = [
       customerStep(0.5, '好'),
       agentStep(1.1, '已提交，同类问题请合并到这条会话跟进。'),
       endedStep(),
+    ],
+  }),
+
+  /* Messenger：AI 接待 / 原生端介入 / 超窗 / 连接异常 / 停用主页 / 已结束 / 待分配 */
+  buildSession({
+    ...MSG_OFFICIAL, actor: AI_SALES, assignee: aiSales, customerId: 'customer-10021', finalAgo: 9,
+    id: 'session-20261130021', spanMinutes: 45, status: 'active', unread: 2, steps: [
+      customerStep(0.5, '刚在主页下的单还没有到账，能帮我看下吗'),
+      aiStep(1.2, '您好，请提供订单号或支付截图，我来帮您核对。'),
+      customerStep(0.6, '订单号 MS-20261130-8842'),
+      customerStep(0.3, '', { attachment: image('Messenger 支付截图.png', 380_210) }),
+      aiStep(1.1, '查到订单已支付成功，发货回调还在处理中，预计 10 分钟内到账。'),
+      customerStep(0.4, '👍', { kind: 'sticker' }),
+      customerStep(0.4, '语音消息（8″）', { kind: 'unsupported' }),
+      aiStep(1, '暂时无法播放语音，麻烦用文字描述一下遇到的问题。'),
+    ],
+  }),
+  buildSession({
+    ...MSG_OFFICIAL, actor: OWNER, assignee: aiSales, customerId: 'customer-10022', finalAgo: 12,
+    id: 'session-20261130022', spanMinutes: 80, status: 'active', steps: [
+      customerStep(0.5, '主页上说的充值返利活动还有吗'),
+      aiStep(1.2, '您好，活动详情以主页置顶公告为准，我帮您确认一下。'),
+      systemStep(1, 'native', 'Facebook 原生端人工已介入，AI 停止接待。'),
+      facebookStep(1.4, '您好，我是主页运营 Mook，活动还在进行中。'),
+      facebookStep(1, '充值满 500 泰铢可以领取限定头像框。'),
+      customerStep(0.6, '怎么领取呢'),
+      facebookStep(1.2, '直接在 Messenger 回复游戏 ID，我来登记。'),
+      customerStep(0.4, 'ID 88210453'),
+    ],
+  }),
+  buildSession({
+    ...MSG_OFFICIAL, actor: OWNER, assignee: owner, customerId: 'customer-10023', finalAgo: 1620,
+    id: 'session-20261130023', spanMinutes: 60, status: 'active', steps: [
+      customerStep(0.5, '账号里的限时皮肤怎么没了'),
+      agentStep(1.2, '您好，我帮您查一下皮肤的有效期。'),
+      customerStep(0.6, '我是上周买的，应该还没过期吧'),
+      agentStep(1.1, '查到是活动赠送的 7 天体验款，已到期自动回收。'),
+      customerStep(0.5, '那还能再买吗'),
+    ],
+  }),
+  buildSession({
+    ...MSG_SUPPORT, actor: OWNER, assignee: owner, customerId: 'customer-10024', finalAgo: 8,
+    id: 'session-20261130024', spanMinutes: 30, status: 'active', unread: 1, steps: [
+      customerStep(0.5, '售后主页发的消息能看到吗'),
+      agentStep(1.1, '可以，这条会话直接进入工作台。'),
+      customerStep(0.5, '好的，那我在这里等回复'),
+    ],
+  }),
+  buildSession({
+    ...MSG_SEA, actor: OWNER, assignee: owner, customerId: 'customer-10025', finalAgo: 15,
+    id: 'session-20261130025', spanMinutes: 50, status: 'active', steps: [
+      customerStep(0.5, '主页停用后还能联系你们吗'),
+      agentStep(1.2, '已有会话仍可正常收发，只是暂停接收新的私信。'),
+      customerStep(0.5, '明白了，那我先把问题发完'),
+    ],
+  }),
+  buildSession({
+    ...MSG_OFFICIAL, actor: OWNER, assignee: owner, customerId: 'customer-10026', endedReason: '客户问题已解决',
+    finalAgo: dayAgo(3, 12, 0), id: 'session-20261127021', spanMinutes: 70, status: 'ended', steps: [
+      customerStep(0.5, '礼包码在 Messenger 里能用吗'),
+      agentStep(1.1, '可以，直接在会话里发送兑换码即可。'),
+      customerStep(0.5, '好，已经兑换成功'),
+      agentStep(0.8, '问题已解决，我先结束会话，有需要随时私信主页。'),
+      endedStep(),
+    ],
+  }),
+  buildSession({
+    ...MSG_OFFICIAL, actor: OWNER, assignee: owner, customerId: 'customer-10028', finalAgo: 7,
+    id: 'session-20261130027', spanMinutes: 35, status: 'active', steps: [
+      customerStep(0.5, '主页看到新赛季礼包，想确认一下内容'),
+      agentStep(1.2, '您好，新赛季礼包包含限定头像框和 3 天双倍经验。'),
+      customerStep(0.6, '可以直接在 Messenger 里下单吗'),
+      agentStep(1.1, '可以，我发您支付链接，完成后在这里回传订单号即可。'),
+      customerStep(0.5, '好的，稍等我一下'),
+      customerStep(0.5, '活动截图发你，好像打不开'),
+      customerStep(0.3, '', { attachment: brokenImage('活动海报.png', 388_442) }),
+      agentStep(1, '图片没有加载出来，麻烦重新发送一次。'),
+    ],
+  }),
+  buildSession({
+    ...MSG_OFFICIAL, customerId: 'customer-10027', finalAgo: 12,
+    id: 'session-20261130026', spanMinutes: 25, status: 'pending', steps: [
+      customerStep(0.5, '请问有人吗？主页活动奖品还没收到'),
+      pendingStep(0.2),
     ],
   }),
 ];
