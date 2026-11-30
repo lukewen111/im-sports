@@ -1382,6 +1382,9 @@
 
 .channel-config-dialog .el-dialog__footer { padding: 12px 24px 16px; border-top: 1px solid var(--ui-line); }
 
+/* 绑定接待团队：主页数量多时内容区滚动，底部操作按钮固定 */
+.bind-dialog .el-dialog__body { max-height: 360px; }
+
 .channel-config-dialog .dialog-title {
   display: flex;
   align-items: center;

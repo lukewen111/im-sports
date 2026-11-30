@@ -121,6 +121,17 @@ const coreRoutes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'FacebookAuth',
+        path: 'facebook-auth',
+        component: () => import('#/views/channels/FacebookAuthPage.vue'),
+        meta: {
+          activePath: '/channels',
+          hideInMenu: true,
+          hideInTab: true,
+          title: 'Facebook 授权',
+        },
+      },
+      {
         name: 'Reports',
         path: 'reports',
         redirect: '/reports/overview',

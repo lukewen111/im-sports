@@ -15,6 +15,7 @@ import QIcon from '#/components/q-icon/QIcon.vue';
 import {
   channelMeta, channelTypes, countVisibleCharacters, createChannelDraft, domainsEquivalent, foregroundForTheme, formatDate, languages, parseDomain, truncateVisibleCharacters,
 } from '#/features/channels/channel-data';
+import { messengerConnectedCount } from '#/features/channels/messenger-data';
 import { useChannelStore } from '#/features/channels/channel-store';
 import { useDemoServiceStore } from '#/features/service/demo-store';
 import { formatChatTime } from '#/utils/chat-time';
@@ -22,6 +23,7 @@ import { formatChatTime } from '#/utils/chat-time';
 import { CHANNEL_DEMO_SEEDED_KEY, channelDemoChannels, channelDemoIds } from './channel-demo-data';
 import ChannelGlyph from './ChannelGlyph.vue';
 import ChannelOptionSelect from './ChannelOptionSelect.vue';
+import MessengerChannelPage from './MessengerChannelPage.vue';
 import TeamAvatar from './TeamAvatar.vue';
 import WidgetGlyph from './WidgetGlyph.vue';
 
@@ -33,7 +35,9 @@ interface PreviewMessage { content: string; fileUrl?: string; id: string; kind?:
 const store = useChannelStore();
 const service = useDemoServiceStore();
 const route = useRoute();
-const activeType = ref<Filter>('all');
+/* 授权页回跳会带 ?type=messenger，直接落到对应渠道列表 */
+const requestedType = route.query.type;
+const activeType = ref<Filter>(typeof requestedType === 'string' && channelTypes.includes(requestedType as ChannelType) ? requestedType as ChannelType : 'all');
 const query = ref('');
 const page = ref(1);
 const pageSize = ref(20);
@@ -146,7 +150,16 @@ function resetPreviewMessages() {
   previewInput.value = ''; previewEmojiOpen.value = false; visibleTime.value = '';
 }
 function setType(type: Filter) { activeType.value = type; query.value = ''; page.value = 1; detailId.value = ''; }
+watch(() => route.query.type, (value) => {
+  if (typeof value === 'string' && channelTypes.includes(value as ChannelType)) setType(value as ChannelType);
+});
 function count(type: ChannelType) { return store.channels.filter((item) => item.type === type).length; }
+function cardCount(type: ChannelType) { return type === 'messenger' ? messengerConnectedCount(store.channels) : count(type); }
+function openTypeCard(type: ChannelType) {
+  if (type === 'messenger' || count(type)) { setType(type); return; }
+  openCreate(type);
+}
+function cardDisabled(type: ChannelType) { return type === 'messenger' ? false : !count(type) && !permissions.value.create; }
 function openCreate(type?: ChannelType) {
   if (!permissions.value.create) { ElMessage.warning('当前角色无新增渠道权限'); return; }
   editingId.value = ''; formError.value = ''; domainError.value = '';
@@ -440,9 +453,11 @@ watch(pageSize, () => { page.value = 1; });
           </div>
         </template>
 
+        <MessengerChannelPage v-else-if="activeType === 'messenger'" :permissions="permissions" />
+
         <template v-else-if="activeType === 'all'">
           <header class="channels-panel-header"><h1>全部渠道</h1></header>
-           <div class="channel-type-grid"><article v-for="type in channelTypes" :key="type" class="channel-type-card"><div class="channel-type-card-head"><ChannelGlyph :type="type" /><div><h2>{{ channelMeta[type].label }}</h2><span v-if="count(type)" class="ui-tag is-soft is-success"><i class="ui-tag__dot is-success"></i>已连接 {{ count(type) }}</span></div></div><p>{{ channelMeta[type].description }}</p><button class="ui-btn-outline" :disabled="!count(type) && !permissions.create" @click="count(type) ? setType(type) : openCreate(type)">{{ count(type) ? '管理' : channelMeta[type].addLabel }}</button></article></div>
+           <div class="channel-type-grid"><article v-for="type in channelTypes" :key="type" class="channel-type-card"><div class="channel-type-card-head"><ChannelGlyph :type="type" /><div><h2>{{ channelMeta[type].label }}</h2><span v-if="cardCount(type)" class="ui-tag is-soft is-success"><i class="ui-tag__dot is-success"></i>已连接 {{ cardCount(type) }}</span></div></div><p>{{ channelMeta[type].description }}</p><button class="ui-btn-outline" :disabled="cardDisabled(type)" @click="openTypeCard(type)">{{ cardCount(type) ? '管理' : channelMeta[type].addLabel }}</button></article></div>
         </template>
 
         <template v-else>
