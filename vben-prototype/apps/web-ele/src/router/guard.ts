@@ -57,6 +57,7 @@ function setupAccessGuard(router: Router) {
       if (to.path.startsWith('/reports')) {
         if (prototypeAccess.permissions.reports) return { path: '/reports/overview', replace: true };
         if (prototypeAccess.permissions.reportsService) return { path: '/reports/service', replace: true };
+        if (prototypeAccess.permissions.reportsCsat) return { path: '/reports/csat', replace: true };
       }
       return { path: prototypeAccess.home, replace: true };
     }

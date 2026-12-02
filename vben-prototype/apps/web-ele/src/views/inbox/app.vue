@@ -10,6 +10,9 @@ import type { ChannelType } from '#/features/channels/channel-data';
 
 import { channelMeta } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
+import CsatCard from '#/features/csat/CsatCard.vue';
+import { CSAT_INVITE_SENT_EVENT, sessionInviteEvents } from '#/features/csat/csat-data';
+import { useCsatStore } from '#/features/csat/csat-store';
 import {
   isMessengerWindowExpired, messengerConnectionBrokenText, messengerRecallConnectionText,
   messengerRecallDeletedText, messengerRecallExpiredText, messengerReplyExpiredText,
@@ -43,6 +46,7 @@ const access = usePrototypeAccess();
 const team = useTeamStore();
 const channels = useChannelStore();
 const store = useDemoServiceStore();
+const csatStore = useCsatStore();
 const route = useRoute();
 
 const group = ref<GroupKey>('mine');
@@ -313,6 +317,10 @@ const visible = computed(() => {
 });
 
 const active = computed(() => store.sessionById(activeId.value) || visible.value[0]);
+const csatResult = computed(() => (active.value ? csatStore.evaluatedForSession(active.value.id) : undefined));
+const csatResultTime = computed(() => (csatResult.value?.submittedAt ? formatChatTime(csatResult.value.submittedAt) : ''));
+/** 邀评系统事件只用于展示，不写入会话消息，避免影响未读、排序与消息计数 */
+const csatInviteEvents = computed(() => sessionInviteEvents(csatStore.records, active.value?.id));
 const customer = computed(() => store.customerById(active.value?.customerId));
 const customerIdentity = computed(() => identityOfCustomer(customer.value?.id));
 const info = computed(() => (active.value ? store.sessionInfo(active.value.id) : undefined));
@@ -1193,6 +1201,23 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             </div>
           </div>
         </template>
+        <div v-for="invite in csatInviteEvents" :key="`invite-${invite.id}`" class="system-event is-plain">
+          <span class="system-text">{{ CSAT_INVITE_SENT_EVENT }} · {{ formatChatTime(invite.inviteAt) }}</span>
+        </div>
+        <div v-if="csatResult" class="msg-row customer csat-result-row">
+          <i class="msg-avatar" :style="avatarStyle(customerIdentity)"><img v-if="customerIdentity.avatarUrl" :src="customerIdentity.avatarUrl" alt="" /><template v-else>{{ customerIdentity.initial }}</template></i>
+          <div class="csat-result-shell">
+            <CsatCard
+              :feedback="csatResult.feedback"
+              hint=""
+              :rating="csatResult.rating ?? 0"
+              readonly
+              submit-label=""
+              :time-text="csatResultTime"
+              title="客户满意度"
+            />
+          </div>
+        </div>
         <div v-if="!active.messages.length" class="messages-empty">暂无消息</div>
       </section>
 
@@ -1585,6 +1610,9 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .system-pill { flex: 0 0 auto; padding: 6px 12px; color: #8c8c8e; font-size: 12px; white-space: nowrap; background: #f0f0f1; border-radius: 999px; }
 .system-text { color: #8a8a93; font-size: 12px; text-align: center; }
 .msg-row { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; }
+.csat-result-row { margin: 14px 0; }
+.csat-result-shell { width: min(300px, 82%); }
+.csat-result-shell :deep(.csat-card) { width: 100%; }
 .msg-row.agent, .msg-row.ai { flex-direction: row-reverse; }
 .msg-avatar {
   position: relative;

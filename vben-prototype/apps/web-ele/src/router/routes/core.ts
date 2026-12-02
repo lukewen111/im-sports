@@ -149,6 +149,12 @@ const coreRoutes: RouteRecordRaw[] = [
             component: () => import('#/views/reports/service/app.vue'),
             meta: { icon: qicon('chart'), title: '客服' },
           },
+          {
+            name: 'ReportCsat',
+            path: 'csat',
+            component: () => import('#/views/reports/csat/app.vue'),
+            meta: { icon: qicon('chart'), title: '客户满意度' },
+          },
         ],
       },
       {
@@ -200,6 +206,12 @@ const coreRoutes: RouteRecordRaw[] = [
             path: 'reception/response-alert',
             component: () => import('#/views/settings/response-alert/app.vue'),
             meta: { icon: qicon('clock'), title: '回复超时预警设置' },
+          },
+          {
+            name: 'CsatSettings',
+            path: 'reception/csat',
+            component: () => import('#/views/settings/csat/app.vue'),
+            meta: { icon: qicon('message-circle-text'), title: '客户满意度' },
           },
         ],
       },

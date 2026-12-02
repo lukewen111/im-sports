@@ -78,6 +78,7 @@ const matrix: PermGroup[] = [
     items: [
       { key: 'reports', label: '概览', hint: '可查看实时会话状态、成员状态及总会话数趋势，无数据范围。' },
       { key: 'reportsService', label: '客服', hint: '可查看客服会话量、首响与效率明细，团队筛选仅决定统计哪些成员，无数据范围。' },
+      { key: 'reportsCsat', label: '客户满意度', hint: '可查看客户满意度指标、评分分布、评价明细及原会话记录，无数据范围。' },
     ],
   },
   {
@@ -92,7 +93,7 @@ const dirty = computed(() => Boolean(draft.value) && JSON.stringify(draft.value)
 const isMemberKind = computed(() => draft.value?.kind === 'member');
 
 // 角色类型即权限上限：普通成员不可持有团队三项、渠道管理、聊天与接待、报告、活动
-const ADMIN_ONLY_KEYS: PermKey[] = ['teams', 'humans', 'ai', 'channels', 'settings', 'reports', 'reportsService', 'campaigns'];
+const ADMIN_ONLY_KEYS: PermKey[] = ['teams', 'humans', 'ai', 'channels', 'settings', 'reports', 'reportsService', 'reportsCsat', 'campaigns'];
 function blockedByKind(item: PermItem) {
   return isMemberKind.value && ADMIN_ONLY_KEYS.includes(item.key);
 }
@@ -255,11 +256,11 @@ function validate() {
   if (!d.kind) errors.kind = '请选择角色类型';
 
   const p = d.permissions;
-  const hasPage = p.assigned !== 'none' || p.pending || p.customers !== 'none' || p.teams || p.humans || p.ai || p.channels || p.settings || p.reports || p.reportsService || p.campaigns;
+  const hasPage = p.assigned !== 'none' || p.pending || p.customers !== 'none' || p.teams || p.humans || p.ai || p.channels || p.settings || p.reports || p.reportsService || p.reportsCsat || p.campaigns;
   if (!hasPage) errors.pages = '请至少配置一项业务页面权限';
   if ((p.takeover && p.assigned === 'none') || (p.recall && (p.assigned === 'none' || p.customers === 'none'))) errors.permission = '权限依赖不完整，请重新配置';
 
-  if (d.kind === 'member' && (p.teams || p.humans || p.ai || p.channels || p.settings || p.reports || p.reportsService || p.campaigns)) errors.permission = '普通成员类型不可授予团队、渠道管理、聊天与接待、报告、活动权限';
+  if (d.kind === 'member' && (p.teams || p.humans || p.ai || p.channels || p.settings || p.reports || p.reportsService || p.reportsCsat || p.campaigns)) errors.permission = '普通成员类型不可授予团队、渠道管理、聊天与接待、报告、活动权限';
 
   if (!errors.permission) {
     const c = access.permissions;

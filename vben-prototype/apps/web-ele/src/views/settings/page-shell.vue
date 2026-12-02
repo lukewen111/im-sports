@@ -35,6 +35,7 @@ const navItems = [
   { icon: 'message-circle-dots', label: '自动消息设置', path: '/settings/reception/auto-message' },
   { icon: 'settings', label: '会话设置', path: '/settings/reception/session' },
   { icon: 'clock', label: '回复超时预警设置', path: '/settings/reception/response-alert' },
+  { icon: 'message-circle-text', label: '客户满意度', path: '/settings/reception/csat' },
 ];
 
 function isActive(path: string) {

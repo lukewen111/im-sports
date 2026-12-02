@@ -8,6 +8,9 @@ import QIcon from '#/components/q-icon/QIcon.vue';
 
 import { foregroundForTheme } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
+import CsatCard from '#/features/csat/CsatCard.vue';
+import { inviteExpired } from '#/features/csat/csat-data';
+import { useCsatStore } from '#/features/csat/csat-store';
 import { useDemoServiceStore } from '#/features/service/demo-store';
 import { useTeamStore } from '#/features/team/team-store';
 import { formatChatTime } from '#/utils/chat-time';
@@ -41,6 +44,7 @@ const CLIENT_COPY: Record<string, ClientCopy> = {
 const route = useRoute();
 const store = useChannelStore();
 const serviceStore = useDemoServiceStore();
+const csatStore = useCsatStore();
 const team = useTeamStore();
 const isWidget = computed(() => route.name === 'ChannelWidget');
 const channel = computed<Channel | undefined>(() => isWidget.value
@@ -102,7 +106,52 @@ const systemMessages = computed<ClientMessage[]>(() => {
       sentAt: message.sentAt,
     }));
 });
-const timeline = computed(() => [...messages.value, ...systemMessages.value].sort((left, right) => +new Date(left.sentAt) - +new Date(right.sentAt)));
+const demoInvite = computed(() => csatStore.demoInviteForChannel(channel.value?.id));
+const demoPresetMessages = computed<ClientMessage[]>(() => {
+  const invite = demoInvite.value;
+  if (!invite) return [];
+  const session = serviceStore.sessionById(invite.sessionId);
+  if (session) {
+    return session.messages
+      .filter((message) => message.success)
+      .map((message) => ({
+        content: message.content || (message.attachment ? `[附件] ${message.attachment.name}` : ''),
+        fileName: message.attachment?.name,
+        fileUrl: message.attachment?.url,
+        id: `csat-demo-${message.id}`,
+        kind: (message.kind === 'image' || message.kind === 'video' ? message.kind : 'text') as MessageKind,
+        role: message.role === 'customer' ? 'customer' as const : message.role === 'system' ? 'system' as const : 'agent' as const,
+        sentAt: message.sentAt,
+      }));
+  }
+  return invite.messages.map((message, index) => ({
+    content: message.content,
+    id: `csat-demo-${invite.id}-${index}`,
+    kind: 'text' as const,
+    role: message.role === 'customer' ? 'customer' as const : message.role === 'system' ? 'system' as const : 'agent' as const,
+    sentAt: message.sentAt,
+  }));
+});
+const csatCardVisible = computed(() => {
+  const invite = demoInvite.value;
+  if (!invite) return false;
+  return Boolean(invite.rating) || !inviteExpired(invite);
+});
+const csatRating = ref(0);
+const csatFeedback = ref('');
+const csatSubmitting = ref(false);
+const csatError = ref('');
+const csatReadonly = computed(() => Boolean(demoInvite.value?.rating));
+const csatRatingValue = computed(() => demoInvite.value?.rating ?? csatRating.value);
+const csatFeedbackValue = computed(() => demoInvite.value?.rating ? demoInvite.value.feedback : csatFeedback.value);
+const csatTimeText = computed(() => demoInvite.value?.submittedAt ? formatChatTime(demoInvite.value.submittedAt) : '');
+watch(() => demoInvite.value?.id, () => {
+  csatRating.value = demoInvite.value?.rating ?? 0;
+  csatFeedback.value = demoInvite.value?.feedback ?? '';
+  csatError.value = '';
+}, { immediate: true });
+const visibleOwnMessages = computed(() => demoInvite.value ? messages.value.filter((message) => !message.id.startsWith('welcome-')) : messages.value);
+const timeline = computed(() => [...demoPresetMessages.value, ...visibleOwnMessages.value, ...systemMessages.value].sort((left, right) => +new Date(left.sentAt) - +new Date(right.sentAt)));
 const visibleTimeline = computed(() => timeline.value.slice(Math.max(0, timeline.value.length - visibleCount.value)));
 const widgetVisible = computed(() => isMobile.value ? channel.value?.widgetMobileVisible : channel.value?.widgetDesktopVisible);
 const widgetPosition = computed(() => isMobile.value ? (channel.value?.widgetMobilePosition || channel.value?.widgetPosition) : channel.value?.widgetPosition);
@@ -145,7 +194,7 @@ function loadMessages() {
   try { messages.value = (JSON.parse(localStorage.getItem(storageKey.value) || '[]') as ClientMessage[]).filter((message) => isRetained(message.sentAt)); } catch { messages.value = []; }
   try { pendingAttachments.value = (JSON.parse(localStorage.getItem(pendingKey.value) || '[]') as PendingAttachment[]).filter((item) => Date.now() - item.uploadedAt < 86_400_000); } catch { pendingAttachments.value = []; }
   persist(); persistPending();
-  if (messages.value.length === 0 && channel.value) messages.value = [{ content: copy.value.welcome, id: `welcome-${channel.value.id}`, kind: 'text', role: 'agent', sentAt: new Date().toISOString() }];
+  if (messages.value.length === 0 && channel.value && !demoInvite.value) messages.value = [{ content: copy.value.welcome, id: `welcome-${channel.value.id}`, kind: 'text', role: 'agent', sentAt: new Date().toISOString() }];
 }
 function scrollToEnd(behavior: ScrollBehavior = 'auto') { nextTick(() => messageArea.value?.scrollTo({ behavior, top: messageArea.value.scrollHeight })); }
 function messageDate(sentAt: string) { const date = new Date(sentAt); return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`; }
@@ -255,6 +304,19 @@ function handleInputEnter(event: KeyboardEvent) {
   send();
 }
 function retry() { if (failedOutgoing.value.length > 0) sendMessages(failedOutgoing.value); }
+async function submitCsat() {
+  const invite = demoInvite.value;
+  if (!invite || invite.rating || csatRating.value < 1 || csatSubmitting.value) return;
+  csatSubmitting.value = true;
+  csatError.value = '';
+  try {
+    await csatStore.submitInvite(invite.id, csatRating.value, csatFeedback.value);
+  } catch {
+    csatError.value = '评价提交失败，请重试。';
+  } finally {
+    csatSubmitting.value = false;
+  }
+}
 function insertEmoji(emoji: string) {
   const start = textarea.value?.selectionStart ?? input.value.length; const end = textarea.value?.selectionEnd ?? input.value.length;
   input.value = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`; emojiOpen.value = false;
@@ -328,6 +390,26 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
             </div>
 </div>
           </template>
+          <div v-if="csatCardVisible" class="channel-client-csat-row" :style="{ '--csat-accent': channel.themeColor }">
+            <div class="channel-client-csat-sender">
+              <span class="channel-client-csat-avatar">系统</span>
+              <span class="channel-client-csat-name">系统</span>
+            </div>
+            <CsatCard
+              :error="csatError"
+              :feedback="csatFeedbackValue"
+              :hint="demoInvite?.copy.hint || ''"
+              :rating="csatRatingValue"
+              :readonly="csatReadonly"
+              :submitting="csatSubmitting"
+              :submit-label="demoInvite?.copy.submit || '提交'"
+              :time-text="csatTimeText"
+              :title="csatReadonly ? '客户满意度' : (demoInvite?.copy.title || '请评价本次服务')"
+              @update:feedback="csatFeedback = $event"
+              @update:rating="csatRating = $event"
+              @submit="submitCsat"
+            />
+          </div>
         </div>
         <button v-if="unread > 0" type="button" class="channel-client-new-messages" @click="scrollToEnd('smooth')">{{ unread }} 条新消息</button>
         <div class="channel-client-compose-status">
@@ -355,4 +437,9 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
 :global(body.channel-client-body){min-width:0;margin:0}.channel-client-page,.channel-widget-host{width:100vw;min-height:100vh;color:#1d2129;background:#f5f7fb;font:14px/22px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}.channel-client-page{display:grid}.channel-widget-host{position:relative;display:grid;place-items:center;overflow:hidden}.channel-widget-host-copy{display:grid;justify-items:center;gap:8px;color:#86909c}.channel-widget-host-copy strong{color:#1d2129;font-size:20px}.channel-widget-runtime{position:fixed;z-index:10;bottom:var(--offset-y,24px);display:grid;justify-items:end;gap:12px}.channel-widget-runtime.is-bottom-left{right:auto;left:var(--offset-x,24px);justify-items:start}.channel-widget-runtime.is-bottom-right{right:var(--offset-x,24px)}.channel-client-chat{position:relative;display:grid;width:min(388px,calc(100vw - 32px));height:min(620px,calc(100vh - 48px));grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;background:#fff;border-radius:16px;box-shadow:0 18px 48px rgb(29 33 41 / 18%);animation:channel-client-open 420ms cubic-bezier(.16,1,.3,1);transform-origin:bottom right}.channel-client-chat.is-page{width:100%;height:100vh;border-radius:0;box-shadow:none}.channel-client-chat>header{display:grid;min-height:76px;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:12px 16px;color:var(--client-foreground,#fff);background:var(--client-theme)}.channel-client-chat>header button,.channel-client-chat>footer button{display:grid;width:32px;height:32px;place-items:center;padding:0;color:inherit;background:transparent;border:0;border-radius:50%;cursor:pointer}.channel-client-chat button svg{width:20px;height:20px;fill:none;stroke:currentcolor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}.channel-client-avatar{display:grid;width:44px;height:44px;place-items:center;overflow:hidden;background:rgb(255 255 255 / 18%);border-radius:50%;font-weight:600}.channel-client-avatar img{display:block;width:100%;height:100%;object-fit:cover}.channel-client-brand{display:grid;min-width:0;gap:3px}.channel-client-brand strong,.channel-client-brand small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.channel-client-brand small{color:inherit;opacity:.72}.channel-client-messages{display:flex;min-height:0;flex-direction:column;gap:12px;overflow:auto;padding:16px}.channel-client-date-divider{display:grid;place-items:center;margin:4px 0;color:#86909c;font-size:12px}.channel-client-date-divider span{padding:2px 9px;background:#f2f3f5;border-radius:999px}.channel-client-message-row{display:flex;justify-content:flex-start}.channel-client-message-row.is-customer{justify-content:flex-end}.channel-client-message{width:fit-content;max-width:82%;padding:9px 12px;overflow-wrap:anywhere;background:#f2f3f5;border-radius:12px 12px 12px 3px}.channel-client-message-row.is-customer .channel-client-message{color:var(--client-foreground,#fff);background:var(--client-theme);border-radius:12px 12px 3px 12px}.client-message-image,.client-message-video{display:block;max-width:min(280px,100%);max-height:260px;border-radius:8px;object-fit:contain}.client-message-audio{display:block;width:min(260px,100%)}.channel-client-message.is-file{min-width:min(100%,252px);padding:0;background:transparent}.client-file-message{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;gap:12px;padding:12px;color:#1d2129;background:#f2f3f5;border-radius:16px}.client-file-icon{display:grid;width:56px;height:56px;place-items:center;background:#e5e7eb;border-radius:12px}.client-file-message>span:last-child{display:grid;min-width:0;gap:4px}.client-file-message a{overflow:hidden;color:#1664ff;text-overflow:ellipsis;white-space:nowrap;font-weight:600;text-decoration:none}.client-file-message small{color:#4e5969}.channel-client-compose-status:empty{display:none}.channel-client-pending-files{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;border-top:1px solid #e5e6eb}.channel-client-pending-files>span{display:grid;min-width:0;flex:0 1 180px;grid-template-columns:28px minmax(0,1fr) 20px;align-items:center;gap:6px;padding:5px 6px;background:#f2f3f5;border-radius:8px}.channel-client-pending-files img{width:28px;height:28px;object-fit:cover;border-radius:5px}.channel-client-pending-files svg{width:18px;height:18px;fill:none;stroke:currentcolor}.channel-client-pending-files b{overflow:hidden;font-size:12px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.channel-client-pending-files button{padding:0;color:#86909c;background:transparent;border:0;font-size:18px}.channel-client-error,.channel-client-send-state{padding:6px 16px;font-size:12px}.channel-client-error{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#f53f3f;background:#ffece8}.channel-client-send-state{color:#86909c;background:#f2f3f5}.channel-client-error button{min-height:24px;padding:0 8px;color:inherit;background:transparent;border:1px solid currentcolor;border-radius:4px}.channel-client-new-messages{position:absolute;z-index:2;bottom:76px;left:50%;min-height:30px;padding:0 12px;color:#1664ff;background:#fff;border:1px solid #1664ff;border-radius:16px;box-shadow:0 4px 14px rgb(29 33 41 / 14%);transform:translateX(-50%)}.channel-client-chat>footer{position:relative;display:grid;min-height:64px;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid #e5e6eb}.channel-client-chat>footer textarea{min-width:0;max-height:88px;resize:none;padding:8px 10px;color:#1d2129;background:#f2f3f5;border:1px solid transparent;border-radius:6px;font:inherit}.channel-client-chat>footer textarea:focus{border-color:#1664ff;outline:none}.channel-client-chat>footer button{color:#4e5969}.channel-client-chat>footer button.is-send{color:var(--client-foreground,#fff);background:var(--client-theme)}.channel-client-chat>footer button:disabled{opacity:.45;cursor:not-allowed}.channel-client-emoji-trigger{font-size:19px}.channel-client-emoji-picker{position:absolute;z-index:3;bottom:calc(100% + 8px);left:12px;display:grid;width:248px;grid-template-columns:repeat(8,1fr);gap:4px;padding:8px;background:#fff;border:1px solid #e5e6eb;border-radius:10px;box-shadow:0 18px 48px rgb(29 33 41 / 18%)}.channel-client-emoji-picker button{width:28px!important;height:28px!important;color:#1d2129!important;font-size:18px}.channel-client-fab{position:relative;display:grid;width:56px;height:56px;place-items:center;overflow:visible;padding:0;border:0;border-radius:50%;box-shadow:0 18px 48px rgb(29 33 41 / 18%);cursor:pointer}.channel-client-fab :deep(svg){width:24px;height:24px}.channel-client-fab>b{position:absolute;top:-5px;right:-5px;display:grid;min-width:20px;height:20px;place-items:center;padding:0 5px;color:#fff;background:#f53f3f;border:2px solid #fff;border-radius:10px;font-size:11px}.channel-client-state{display:grid;min-height:100vh;place-content:center;justify-items:center;gap:8px;color:#86909c}.channel-client-state strong{color:#1d2129;font-size:20px}@keyframes channel-client-open{from{opacity:0;transform:translateY(20px) scale(.92)}to{opacity:1;transform:none}}@media(max-width:767px){.channel-client-chat:not(.is-page){width:calc(100vw - 24px);height:calc(100vh - 96px)}}
 .client-message-image-button{display:block;padding:0;background:transparent;border:0;cursor:zoom-in}.client-video-wrap{display:grid;gap:4px}.client-video-wrap a{color:#1664ff;font-size:12px}.channel-client-pending-files>span{grid-template-columns:28px minmax(0,1fr) auto auto}.channel-client-pending-files>span>span{display:grid;min-width:0}.channel-client-pending-files small{overflow:hidden;color:#86909c;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.channel-client-pending-files .is-failed small{color:#f53f3f}.channel-client-image-viewer{position:fixed;z-index:100;inset:0;display:grid;width:100%;height:100%;place-items:center;padding:32px;background:rgb(0 0 0 / 72%);border:0;cursor:zoom-out}.channel-client-image-viewer img{max-width:100%;max-height:100%;object-fit:contain}
 .channel-client-system-event{display:grid;place-items:center;padding:2px 0;color:#86909c;font-size:12px;line-height:18px;text-align:center}
+.channel-client-csat-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:2px 0}
+.channel-client-csat-sender{display:flex;align-items:center;gap:8px}
+.channel-client-csat-avatar{display:grid;width:28px;height:28px;place-items:center;color:#fff;background:#86909c;border-radius:50%;font-size:9px;font-weight:600;line-height:1}
+.channel-client-csat-name{color:#62626d;font-size:12px;line-height:1.4}
+.channel-client-csat-row :deep(.csat-card){width:min(330px,100%)}
 </style>

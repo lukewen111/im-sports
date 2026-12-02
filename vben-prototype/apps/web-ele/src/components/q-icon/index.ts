@@ -35,6 +35,7 @@ import externalLink from '../../assets/qingicon/external-link.svg?raw';
 import file from '../../assets/qingicon/file.svg?raw';
 import filter from '../../assets/qingicon/filter.svg?raw';
 import image from '../../assets/qingicon/image.svg?raw';
+import info from '../../assets/qingicon/info.svg?raw';
 import mail from '../../assets/qingicon/mail.svg?raw';
 import megaphone from '../../assets/qingicon/megaphone.svg?raw';
 import messageCircleDots from '../../assets/qingicon/message-circle-dots.svg?raw';
@@ -100,6 +101,7 @@ export const iconMap: Record<string, string> = {
   'file': file,
   'filter': filter,
   'image': image,
+  'info': info,
   'mail': mail,
   'megaphone': megaphone,
   'message-circle': messageCircle,
