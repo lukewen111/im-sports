@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telegram 渠道客户满意度演示</title>
+  <style>
+    :root {
+      --tg-bg: #0e1621;
+      --tg-panel: #17212b;
+      --tg-panel-soft: #1f2c39;
+      --tg-bubble: #182533;
+      --tg-bubble-own: #2b5278;
+      --tg-text: #f5f5f5;
+      --tg-muted: #8ba0b2;
+      --tg-line: rgba(255, 255, 255, 0.08);
+      --tg-blue: #64b5ef;
+      --tg-green: #5dc46d;
+      --star: #ffb400;
+      --danger: #ff7a7a;
+      --paper: #ffffff;
+      --ink: #1d2733;
+      --ink-soft: #5c6b7a;
+      --page: #eef2f6;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 15% 10%, rgba(100, 181, 239, 0.18), transparent 34%),
+        radial-gradient(circle at 85% 84%, rgba(93, 196, 109, 0.13), transparent 30%),
+        var(--page);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    button, textarea { font: inherit; }
+    button { cursor: pointer; }
+
+    .demo-shell {
+      display: grid;
+      grid-template-columns: minmax(340px, 430px) minmax(300px, 380px);
+      gap: 28px;
+      align-items: start;
+      justify-content: center;
+      padding: 42px 20px 60px;
+    }
+
+    .phone {
+      overflow: hidden;
+      background: var(--tg-bg);
+      border: 7px solid #1b222a;
+      border-radius: 36px;
+      box-shadow: 0 30px 80px rgba(18, 28, 40, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    }
+
+    .phone-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 18px 4px;
+      color: #b9c8d6;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+    }
+
+    .phone-topbar span:last-child { display: flex; gap: 5px; align-items: center; }
+    .signal { display: inline-flex; gap: 2px; align-items: end; height: 10px; }
+    .signal i { display: block; width: 2px; background: currentColor; border-radius: 2px; }
+    .signal i:nth-child(1) { height: 4px; }
+    .signal i:nth-child(2) { height: 7px; }
+    .signal i:nth-child(3) { height: 10px; }
+
+    .tg-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px 11px;
+      color: var(--tg-text);
+      border-bottom: 1px solid var(--tg-line);
+    }
+
+    .tg-back {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      color: var(--tg-muted);
+      background: transparent;
+      border: 0;
+      border-radius: 50%;
+      font-size: 21px;
+      line-height: 1;
+    }
+
+    .tg-avatar {
+      display: grid;
+      flex: 0 0 auto;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      color: #fff;
+      background: linear-gradient(145deg, #64b5ef, #3b7fbe);
+      border-radius: 50%;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .tg-title { min-width: 0; flex: 1; }
+    .tg-title strong { display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 19px; }
+    .tg-title small { display: block; overflow: hidden; color: var(--tg-muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+    .verified {
+      display: inline-grid;
+      width: 14px;
+      height: 14px;
+      place-items: center;
+      color: #0e1621;
+      background: var(--tg-blue);
+      border-radius: 50%;
+      font-size: 9px;
+      font-weight: 900;
+    }
+
+    .tg-header-actions { display: flex; gap: 2px; color: var(--tg-muted); }
+    .tg-header-actions button { width: 30px; height: 30px; padding: 0; color: inherit; background: transparent; border: 0; border-radius: 50%; font-size: 16px; }
+
+    .tg-chat {
+      position: relative;
+      height: 590px;
+      padding: 16px 12px 20px;
+      overflow-y: auto;
+      background:
+        radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px) 0 0 / 18px 18px,
+        linear-gradient(160deg, #0f1a26 0%, #0d151f 70%);
+    }
+
+    .tg-date {
+      width: max-content;
+      margin: 0 auto 16px;
+      padding: 4px 11px;
+      color: #d4e1ec;
+      background: rgba(23, 33, 43, 0.86);
+      border-radius: 999px;
+      font-size: 11px;
+    }
+
+    .tg-message { display: flex; gap: 7px; margin-bottom: 12px; }
+    .tg-message.is-own { flex-direction: row-reverse; }
+    .tg-message.is-system { justify-content: center; margin: 12px 0; }
+
+    .tg-message-avatar {
+      display: grid;
+      flex: 0 0 auto;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      color: #fff;
+      background: linear-gradient(145deg, #64b5ef, #3b7fbe);
+      border-radius: 50%;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .tg-bubble {
+      max-width: 84%;
+      padding: 8px 11px 6px;
+      color: var(--tg-text);
+      background: var(--tg-bubble);
+      border-radius: 12px 12px 12px 4px;
+      font-size: 13px;
+      line-height: 20px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    }
+
+    .tg-message.is-own .tg-bubble {
+      background: var(--tg-bubble-own);
+      border-radius: 12px 12px 4px;
+    }
+
+    .tg-bubble-meta { margin-top: 3px; color: rgba(226, 238, 248, 0.55); font-size: 10px; text-align: right; }
+
+    .tg-system {
+      max-width: 90%;
+      padding: 4px 10px;
+      color: #aebdca;
+      background: rgba(23, 33, 43, 0.88);
+      border-radius: 999px;
+      font-size: 11px;
+      line-height: 17px;
+    }
+
+    .csat-card {
+      width: min(100%, 372px);
+      overflow: hidden;
+      color: var(--ink);
+      background: var(--paper);
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(3, 10, 18, 0.18);
+    }
+
+    .csat-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 16px;
+      background: linear-gradient(135deg, #f7fbff, #edf5ff);
+      border-bottom: 1px solid #edf1f5;
+    }
+
+    .csat-head-icon {
+      display: grid;
+      width: 32px;
+      height: 32px;
+      place-items: center;
+      color: #2f7cc4;
+      background: #dceeff;
+      border-radius: 10px;
+      font-size: 17px;
+    }
+
+    .csat-head h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
+    .csat-head p { margin: 2px 0 0; color: var(--ink-soft); font-size: 11px; line-height: 16px; }
+
+    .csat-body { padding: 16px; }
+
+    .csat-stars { display: flex; justify-content: center; gap: 4px; padding: 3px 0 10px; }
+    .star {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      color: #d9dee5;
+      background: transparent;
+      border: 0;
+      font-size: 22px;
+      line-height: 28px;
+      transition: transform 0.12s ease, color 0.12s ease;
+    }
+    .star.is-active { color: var(--star); }
+    .star:active { transform: scale(0.88); }
+    .star:disabled { cursor: default; }
+
+    .field { margin-top: 12px; }
+    .target-field { margin-top: 24px; }
+    .field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 7px;
+      color: #344454;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 17px;
+    }
+    .field-label em { margin-left: 3px; color: #f06464; font-style: normal; font-weight: 700; }
+
+    .target-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .target-option {
+      box-sizing: border-box;
+      height: 32px;
+      padding: 0 8px;
+      color: #536273;
+      background: #f7f9fb;
+      border: 1px solid #e4e9ef;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      text-align: center;
+      transition: 0.12s ease;
+    }
+    .target-option.is-active {
+      color: #1f6fb2;
+      background: #eef7ff;
+      border-color: #7eb8ec;
+      box-shadow: inset 0 0 0 1px rgba(100, 181, 239, 0.18);
+      font-weight: 600;
+    }
+
+    .member-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .member-chip {
+      display: inline-flex;
+      box-sizing: border-box;
+      height: 30px;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px 0 4px;
+      color: #536273;
+      background: #f7f9fb;
+      border: 1px solid #e4e9ef;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .member-chip.is-active { color: #1f6fb2; background: #eef7ff; border-color: #7eb8ec; }
+    .member-dot { display: grid; width: 20px; height: 20px; place-items: center; color: #fff; background: #8aa6bd; border-radius: 50%; font-size: 9px; }
+    .member-chip.is-active .member-dot { background: #4c9bd8; }
+
+    .csat-input {
+      box-sizing: border-box;
+      width: 100%;
+      height: 56px;
+      min-height: 56px;
+      padding: 8px 10px;
+      color: var(--ink);
+      background: #f7f9fb;
+      border: 1px solid #e4e9ef;
+      border-radius: 8px;
+      outline: none;
+      resize: vertical;
+      font-size: 13px;
+      line-height: 20px;
+    }
+    .csat-input::placeholder { color: #a4b0bc; }
+    .csat-input:focus { background: #fff; border-color: #7eb8ec; box-shadow: 0 0 0 3px rgba(100, 181, 239, 0.13); }
+    .csat-input:disabled { color: #8a98a7; background: #f4f6f8; }
+
+    .csat-error { margin-top: 8px; color: #e05252; font-size: 11px; line-height: 16px; }
+
+    .csat-submit {
+      box-sizing: border-box;
+      width: 100%;
+      height: 36px;
+      margin-top: 12px;
+      padding: 0 12px;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      background: #3b8fd4;
+      border: 0;
+      border-radius: 8px;
+      transition: 0.15s ease;
+    }
+    .csat-submit:disabled { color: #aab6c1; background: #e8edf2; cursor: not-allowed; }
+    .csat-submit:not(:disabled):hover { background: #2f7fc1; }
+
+    .csat-result-note {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 9px;
+      color: #2f8a55;
+      font-size: 11px;
+    }
+    .csat-result-note span { display: grid; width: 15px; height: 15px; place-items: center; color: #fff; background: #4fb36f; border-radius: 50%; font-size: 9px; }
+    .result-target { margin: 6px 0 0; color: #344454; font-size: 12px; line-height: 18px; }
+    .result-feedback { margin: 9px 0 0; padding: 9px 10px; color: #425366; background: #f7f9fb; border-radius: 8px; font-size: 12px; line-height: 18px; }
+    .result-time { margin-top: 9px; color: #97a4b1; font-size: 10px; }
+
+    .tg-composer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 11px 12px;
+      background: var(--tg-panel);
+      border-top: 1px solid var(--tg-line);
+    }
+    .tg-composer button { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; color: var(--tg-muted); background: transparent; border: 0; border-radius: 50%; font-size: 18px; }
+    .tg-composer-input {
+      flex: 1;
+      height: 32px;
+      padding: 0 12px;
+      color: var(--tg-muted);
+      background: var(--tg-panel-soft);
+      border-radius: 16px;
+      font-size: 12px;
+      line-height: 32px;
+    }
+
+    .notes {
+      padding: 22px 22px 24px;
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-radius: 18px;
+      box-shadow: 0 18px 48px rgba(30, 45, 60, 0.1);
+      backdrop-filter: blur(12px);
+    }
+
+    .notes h1 { margin: 0 0 6px; font-size: 19px; line-height: 26px; }
+    .notes > p { margin: 0 0 18px; color: var(--ink-soft); font-size: 12px; line-height: 19px; }
+
+    .note-block { padding: 14px 0; border-top: 1px solid #e8edf2; }
+    .note-block:first-of-type { border-top: 0; padding-top: 0; }
+    .note-block h2 { margin: 0 0 8px; color: #344454; font-size: 13px; line-height: 19px; }
+    .note-block ol { margin: 0; padding-left: 18px; color: #5c6b7a; font-size: 12px; line-height: 21px; }
+    .note-block li + li { margin-top: 4px; }
+
+    .agent-view {
+      padding: 11px 12px;
+      color: #4b5d6e;
+      background: #f7fafc;
+      border: 1px solid #e4ebf1;
+      border-radius: 10px;
+      font-size: 11px;
+      line-height: 18px;
+    }
+    .agent-view strong { display: block; margin-bottom: 5px; color: #344454; font-size: 11px; }
+    .agent-event { display: flex; gap: 6px; align-items: flex-start; }
+    .agent-event + .agent-event { margin-top: 4px; }
+    .agent-event i { flex: 0 0 auto; width: 5px; height: 5px; margin-top: 6px; background: #6aa9d8; border-radius: 50%; }
+    .agent-event.is-result i { background: #4fb36f; }
+
+    .replay {
+      width: 100%;
+      margin-top: 12px;
+      padding: 8px 10px;
+      color: #2f6f9f;
+      background: #eef7ff;
+      border: 1px solid #cfe7fb;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    @media (max-width: 820px) {
+      .demo-shell { grid-template-columns: minmax(320px, 430px); padding-top: 20px; }
+      .notes { order: -1; }
+    }
+
+    @media (max-width: 420px) {
+      .demo-shell { padding-inline: 8px; }
+      .phone { border-width: 4px; border-radius: 26px; }
+      .tg-chat { height: 560px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="demo-shell">
+    <section class="phone" aria-label="Telegram 聊天演示">
+      <div class="phone-topbar">
+        <span>9:41</span>
+        <span><span class="signal"><i></i><i></i><i></i></span> 5G ▮</span>
+      </div>
+
+      <header class="tg-header">
+        <button class="tg-back" type="button" aria-label="返回">‹</button>
+        <span class="tg-avatar">IS</span>
+        <div class="tg-title">
+          <strong>IM Sports 客服 <span class="verified">✓</span></strong>
+          <small>bot · 通常立即回复</small>
+        </div>
+        <div class="tg-header-actions" aria-hidden="true">
+          <button type="button">⌕</button>
+          <button type="button">⋮</button>
+        </div>
+      </header>
+
+      <div class="tg-chat" id="chat">
+        <div class="tg-date">今天</div>
+
+        <div class="tg-message">
+          <span class="tg-message-avatar">IS</span>
+          <div class="tg-bubble">您好，这里是 IM Sports 客服。请问有什么可以帮您？<div class="tg-bubble-meta">09:38</div></div>
+        </div>
+
+        <div class="tg-message is-own">
+          <div class="tg-bubble">我想咨询一下会员续费的问题。<div class="tg-bubble-meta">09:39</div></div>
+        </div>
+
+        <div class="tg-message">
+          <span class="tg-message-avatar">IS</span>
+          <div class="tg-bubble">已经帮您处理好了。如果方便，请对本次服务做个评价。<div class="tg-bubble-meta">09:41</div></div>
+        </div>
+
+        <div class="tg-message">
+          <span class="tg-message-avatar">IS</span>
+          <div class="csat-card" id="csatCard"></div>
+        </div>
+
+        <div class="tg-system">客服发送了评价邀请 · 09:41</div>
+      </div>
+
+      <div class="tg-composer">
+        <button type="button" aria-label="附件">＋</button>
+        <div class="tg-composer-input">输入消息…</div>
+        <button type="button" aria-label="发送">➤</button>
+      </div>
+    </section>
+
+    <aside class="notes">
+      <h1>Telegram 渠道评价交互</h1>
+      <p>独立演示页，用于验证第三方渠道复用评价业务规则。此页面不接入后台，仅演示界面与交互。</p>
+
+      <div class="note-block">
+        <h2>演示步骤</h2>
+        <ol>
+          <li>点击星级选择评分。</li>
+          <li>1～3 星选择“客服/产品”；选客服时可多选接待成员。</li>
+          <li>反馈是否必填由所选评价对象决定。</li>
+          <li>提交后，原评价卡转为只读结果。</li>
+        </ol>
+      </div>
+
+      <div class="note-block">
+        <h2>客服工作台视角</h2>
+        <div class="agent-view">
+          <strong>会话系统事件</strong>
+          <div class="agent-event"><i></i><span>客服发送了评价邀请</span></div>
+          <div class="agent-event is-result" id="agentResult" hidden><i></i><span>客户已提交评价</span></div>
+        </div>
+      </div>
+
+      <div class="note-block">
+        <h2>规则提示</h2>
+        <div class="agent-view">
+          Telegram 使用平台原生评价组件，不强制网站 100 字符内容限制；反馈是否必填与网站规则一致。
+        </div>
+      </div>
+
+      <button class="replay" type="button" onclick="resetDemo()">重新演示</button>
+    </aside>
+  </main>
+
+  <script>
+    const members = [
+      { id: 'agent-a', name: '林晓', kind: 'human' },
+      { id: 'agent-b', name: '周楠', kind: 'human' },
+      { id: 'agent-ai', name: '小星', kind: 'ai' },
+    ];
+
+    const state = {
+      rating: 0,
+      targetType: null,
+      memberIds: [],
+      feedback: '',
+      submitted: false,
+      submittedAt: '',
+      error: '',
+    };
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function showTarget() {
+      return state.rating >= 1 && state.rating <= 3;
+    }
+
+    function showMembers() {
+      return showTarget() && state.targetType === 'agent';
+    }
+
+    function feedbackRequired() {
+      if (!showTarget()) return false;
+      if (state.targetType === 'product') return true;
+      if (state.targetType === 'agent' && members.length === 0) return true;
+      return false;
+    }
+
+    function targetSummary() {
+      if (!showTarget() || !state.targetType) return '';
+      if (state.targetType === 'product') return '产品';
+      const names = state.memberIds
+        .map((id) => members.find((member) => member.id === id)?.name)
+        .filter(Boolean);
+      return names.length ? `客服：${names.join('、')}` : '客服';
+    }
+
+    function validate() {
+      if (state.rating < 1) return '请先选择评分';
+      if (showTarget() && !state.targetType) return '请选择评价对象';
+      if (showMembers() && members.length > 0 && state.memberIds.length === 0) return '请选择客服';
+      if (feedbackRequired() && !state.feedback.trim()) return '请填写反馈意见';
+      return '';
+    }
+
+    function submit() {
+      if (state.submitted) return;
+      const error = validate();
+      if (error) {
+        state.error = error;
+        render();
+        return;
+      }
+      state.submitted = true;
+      state.error = '';
+      state.submittedAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      document.getElementById('agentResult').hidden = false;
+      render();
+    }
+
+    function resetDemo() {
+      Object.assign(state, {
+        rating: 0,
+        targetType: null,
+        memberIds: [],
+        feedback: '',
+        submitted: false,
+        submittedAt: '',
+        error: '',
+      });
+      document.getElementById('agentResult').hidden = true;
+      render();
+    }
+
+    function setRating(value) {
+      if (state.submitted) return;
+      state.rating = value;
+      state.error = '';
+      render();
+    }
+
+    function setTarget(type) {
+      if (state.submitted) return;
+      state.targetType = type;
+      state.error = '';
+      render();
+    }
+
+    function toggleMember(id) {
+      if (state.submitted) return;
+      state.memberIds = state.memberIds.includes(id)
+        ? state.memberIds.filter((item) => item !== id)
+        : [...state.memberIds, id];
+      state.error = '';
+      render();
+    }
+
+    function updateFeedback(value) {
+      if (state.submitted) return;
+      state.feedback = value;
+      state.error = '';
+      const errorNode = document.getElementById('csatError');
+      if (errorNode) errorNode.textContent = '';
+    }
+
+    function renderStars() {
+      return [1, 2, 3, 4, 5].map((value) => (
+        `<button class="star ${value <= state.rating ? 'is-active' : ''}" type="button" data-rating="${value}" aria-label="${value} 星" ${state.submitted ? 'disabled' : ''}>★</button>`
+      )).join('');
+    }
+
+    function renderTarget() {
+      if (!showTarget()) return '';
+      return `
+        <div class="field target-field">
+          <div class="field-label"><span>评价对象<em>*</em></span></div>
+          <div class="target-options">
+            <button class="target-option ${state.targetType === 'agent' ? 'is-active' : ''}" type="button" data-target="agent" ${state.submitted ? 'disabled' : ''}>客服</button>
+            <button class="target-option ${state.targetType === 'product' ? 'is-active' : ''}" type="button" data-target="product" ${state.submitted ? 'disabled' : ''}>产品</button>
+          </div>
+        </div>
+        ${renderMembers()}
+      `;
+    }
+
+    function renderMembers() {
+      if (!showMembers() || members.length === 0) return '';
+      return `
+        <div class="field">
+          <div class="field-label"><span>请选择客服（可多选） <em>*</em></span></div>
+          <div class="member-list">
+            ${members.map((member) => `
+              <button class="member-chip ${state.memberIds.includes(member.id) ? 'is-active' : ''}" type="button" data-member="${member.id}" ${state.submitted ? 'disabled' : ''}>
+                <span class="member-dot">${member.name.slice(0, 1)}</span>
+                ${escapeHtml(member.name)}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFeedback() {
+      const required = feedbackRequired();
+      const placeholder = required ? '请填写反馈意见' : '分享您的意见或建议';
+      return `
+        <div class="field">
+          <div class="field-label"><span>评价内容${required ? '<em>*</em>' : ''}</span></div>
+          <textarea class="csat-input" id="feedbackInput" placeholder="${placeholder}" ${state.submitted ? 'disabled' : ''}>${escapeHtml(state.feedback)}</textarea>
+          ${state.error ? `<div class="csat-error" id="csatError">${escapeHtml(state.error)}</div>` : '<div class="csat-error" id="csatError"></div>'}
+        </div>
+      `;
+    }
+
+    function renderResult() {
+      const summary = targetSummary();
+      return `
+        <div class="csat-result-note"><span>✓</span>评价已提交，感谢您的反馈</div>
+        <div class="csat-stars">${renderStars()}</div>
+        ${summary ? `<p class="result-target"><strong>评价对象：</strong>${escapeHtml(summary)}</p>` : ''}
+        ${state.feedback.trim() ? `<p class="result-feedback">${escapeHtml(state.feedback.trim())}</p>` : ''}
+        <div class="result-time">提交时间 ${state.submittedAt}</div>
+      `;
+    }
+
+    function render() {
+      const card = document.getElementById('csatCard');
+      if (!card) return;
+      const body = state.submitted
+        ? renderResult()
+        : `
+          <div class="csat-stars">${renderStars()}</div>
+          ${renderTarget()}
+          ${renderFeedback()}
+          <button class="csat-submit" type="button" id="submitBtn" ${state.rating < 1 ? 'disabled' : ''}>提交评价</button>
+        `;
+      card.innerHTML = `
+        <div class="csat-head">
+          <span class="csat-head-icon">★</span>
+          <div>
+            <h3>${state.submitted ? '客户满意度' : '请评价本次服务'}</h3>
+            <p>${state.submitted ? '您的评价已记录' : '您的反馈将帮助我们改进服务质量'}</p>
+          </div>
+        </div>
+        <div class="csat-body">${body}</div>
+      `;
+
+      card.querySelectorAll('[data-rating]').forEach((button) => {
+        button.addEventListener('click', () => setRating(Number(button.dataset.rating)));
+      });
+      card.querySelectorAll('[data-target]').forEach((button) => {
+        button.addEventListener('click', () => setTarget(button.dataset.target));
+      });
+      card.querySelectorAll('[data-member]').forEach((button) => {
+        button.addEventListener('click', () => toggleMember(button.dataset.member));
+      });
+      const input = document.getElementById('feedbackInput');
+      if (input) {
+        input.addEventListener('input', (event) => updateFeedback(event.target.value));
+      }
+      const submitBtn = document.getElementById('submitBtn');
+      if (submitBtn) submitBtn.addEventListener('click', submit);
+    }
+
+    render();
+  </script>
+</body>
+</html>

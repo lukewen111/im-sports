@@ -8,6 +8,7 @@ export const CSAT_FEEDBACK_MAX = 100;
 export const CSAT_INVITE_SENT_EVENT = '发送了评价邀请';
 
 export type CsatLanguage = '简体中文' | '繁体中文' | '英语' | '越南语' | '泰语' | '高棉语' | '缅甸语' | '老挝语';
+export type CsatTargetType = 'agent' | 'product';
 
 export interface CsatCopy {
   hint: string;
@@ -15,17 +16,135 @@ export interface CsatCopy {
   title: string;
 }
 
+export interface CsatSystemCopy {
+  agentOption: string;
+  alreadyRated: string;
+  feedbackLabel: string;
+  feedbackRequiredHint: string;
+  feedbackRequiredLabel: string;
+  memberPlaceholder: string;
+  memberRequiredHint: string;
+  productOption: string;
+  targetLabel: string;
+  targetRequiredHint: string;
+}
+
+export interface CsatReceptionMember {
+  id: string;
+  kind: 'ai' | 'human';
+  name: string;
+}
+
 export const CSAT_LANGUAGES: CsatLanguage[] = ['简体中文', '繁体中文', '英语', '越南语', '泰语', '高棉语', '缅甸语', '老挝语'];
 
 export const CSAT_PRESETS: Record<CsatLanguage, CsatCopy> = {
-  简体中文: { hint: '分享您的意见或建议（选填）', submit: '提交', title: '请评价本次服务' },
-  繁体中文: { hint: '分享您的意見或建議（選填）', submit: '提交', title: '請評價本次服務' },
-  英语: { hint: 'Share your feedback (optional)', submit: 'Submit', title: 'Please rate our service' },
-  越南语: { hint: 'Chia sẻ ý kiến hoặc góp ý của bạn (không bắt buộc)', submit: 'Gửi', title: 'Vui lòng đánh giá dịch vụ của chúng tôi' },
-  泰语: { hint: 'แบ่งปันความคิดเห็นหรือข้อเสนอแนะของคุณ (ไม่บังคับ)', submit: 'ส่ง', title: 'โปรดให้คะแนนบริการของเรา' },
-  高棉语: { hint: 'ចែករំលែកមតិយោបល់ ឬអនុសាសន៍របស់អ្នក (ស្រេចចិត្ត)', submit: 'ដាក់ស្នើ', title: 'សូមវាយតម្លៃសេវាកម្មរបស់យើង' },
-  缅甸语: { hint: 'သင့်အမြင်နှင့် အကြံပြုချက်ကို မျှဝေပါ (ရွေးချယ်နိုင်)', submit: 'ပေးပို့', title: 'ကျွန်ုပ်တို့၏ဝန်ဆောင်မှုကို အဆင့်သတ်မှတ်ပါ' },
-  老挝语: { hint: 'ແບ່ງປັນຄວາມຄິດເຫັນ ຫຼື ຂໍ້ສະເໜີແນະຂອງທ່ານ (ບໍ່ບັງຄັບ)', submit: 'ສົ່ງ', title: 'ກະລຸນາໃຫ້ຄະແນນບໍລິການຂອງພວກເຮົາ' },
+  简体中文: { hint: '分享您的意见或建议', submit: '提交', title: '请评价本次服务' },
+  繁体中文: { hint: '分享您的意見或建議', submit: '提交', title: '請評價本次服務' },
+  英语: { hint: 'Share your feedback', submit: 'Submit', title: 'Please rate our service' },
+  越南语: { hint: 'Chia sẻ ý kiến hoặc góp ý của bạn', submit: 'Gửi', title: 'Vui lòng đánh giá dịch vụ của chúng tôi' },
+  泰语: { hint: 'แบ่งปันความคิดเห็นหรือข้อเสนอแนะของคุณ', submit: 'ส่ง', title: 'โปรดให้คะแนนบริการของเรา' },
+  高棉语: { hint: 'ចែករំលែកមតិយោបល់ ឬអនុសាសន៍របស់អ្នក', submit: 'ដាក់ស្នើ', title: 'សូមវាយតម្លៃសេវាកម្មរបស់យើង' },
+  缅甸语: { hint: 'သင့်အမြင်နှင့် အကြံပြုချက်ကို မျှဝေပါ', submit: 'ပေးပို့', title: 'ကျွန်ုပ်တို့၏ဝန်ဆောင်မှုကို အဆင့်သတ်မှတ်ပါ' },
+  老挝语: { hint: 'ແບ່ງປັນຄວາມຄິດເຫັນ ຫຼື ຂໍ້ສະເໜີແນະຂອງທ່ານ', submit: 'ສົ່ງ', title: 'ກະລຸນາໃຫ້ຄະແນນບໍລິການຂອງພວກເຮົາ' },
+};
+
+export const CSAT_SYSTEM_COPY: Record<CsatLanguage, CsatSystemCopy> = {
+  简体中文: {
+    agentOption: '客服',
+    alreadyRated: '本次会话已评价',
+    feedbackLabel: '评价内容',
+    feedbackRequiredHint: '请填写反馈意见',
+    feedbackRequiredLabel: '必填',
+    memberPlaceholder: '请选择客服（可多选）',
+    memberRequiredHint: '请选择客服',
+    productOption: '产品',
+    targetLabel: '评价对象',
+    targetRequiredHint: '请选择评价对象',
+  },
+  繁体中文: {
+    agentOption: '客服',
+    alreadyRated: '本次會話已評價',
+    feedbackLabel: '評價內容',
+    feedbackRequiredHint: '請填寫反饋意見',
+    feedbackRequiredLabel: '必填',
+    memberPlaceholder: '請選擇客服（可多選）',
+    memberRequiredHint: '請選擇客服',
+    productOption: '產品',
+    targetLabel: '評價對象',
+    targetRequiredHint: '請選擇評價對象',
+  },
+  英语: {
+    agentOption: 'Customer Service',
+    alreadyRated: 'This conversation has already been rated',
+    feedbackLabel: 'Feedback',
+    feedbackRequiredHint: 'Please provide your feedback',
+    feedbackRequiredLabel: 'Required',
+    memberPlaceholder: 'Select customer service agents',
+    memberRequiredHint: 'Please select customer service',
+    productOption: 'Product',
+    targetLabel: 'Evaluation target',
+    targetRequiredHint: 'Please select an evaluation target',
+  },
+  越南语: {
+    agentOption: 'Chăm sóc khách hàng',
+    alreadyRated: 'Hội thoại này đã được đánh giá',
+    feedbackLabel: 'Nội dung đánh giá',
+    feedbackRequiredHint: 'Vui lòng nhập phản hồi',
+    feedbackRequiredLabel: 'Bắt buộc',
+    memberPlaceholder: 'Chọn nhân viên CSKH (có thể chọn nhiều)',
+    memberRequiredHint: 'Vui lòng chọn nhân viên CSKH',
+    productOption: 'Sản phẩm',
+    targetLabel: 'Đối tượng đánh giá',
+    targetRequiredHint: 'Vui lòng chọn đối tượng đánh giá',
+  },
+  泰语: {
+    agentOption: 'ฝ่ายบริการลูกค้า',
+    alreadyRated: 'บทสนทนานี้ถูกประเมินแล้ว',
+    feedbackLabel: 'เนื้อหาการประเมิน',
+    feedbackRequiredHint: 'โปรดระบุความคิดเห็น',
+    feedbackRequiredLabel: 'จำเป็น',
+    memberPlaceholder: 'เลือกเจ้าหน้าที่บริการลูกค้า (เลือกได้หลายคน)',
+    memberRequiredHint: 'โปรดเลือกเจ้าหน้าที่บริการลูกค้า',
+    productOption: 'สินค้า',
+    targetLabel: 'วัตถุประสงค์การประเมิน',
+    targetRequiredHint: 'โปรดเลือกวัตถุประสงค์การประเมิน',
+  },
+  高棉语: {
+    agentOption: 'សេវាកម្មអតិថិជន',
+    alreadyRated: 'ការសន្ទនានេះត្រូវបានវាយតម្លៃរួចហើយ',
+    feedbackLabel: 'មតិកែលម្អ',
+    feedbackRequiredHint: 'សូមផ្តល់មតិកែលម្អរបស់អ្នក',
+    feedbackRequiredLabel: 'តម្រូវការ',
+    memberPlaceholder: 'ជ្រើសរើសភ្នាក់ងារសេវាកម្មអតិថិជន (អាចជ្រើសច្រើន)',
+    memberRequiredHint: 'សូមជ្រើសរើសសេវាកម្មអតិថិជន',
+    productOption: 'ផលិតផល',
+    targetLabel: 'គោលដៅវាយតម្លៃ',
+    targetRequiredHint: 'សូមជ្រើសរើសគោលដៅវាយតម្លៃ',
+  },
+  缅甸语: {
+    agentOption: 'ဖောက်သည်ဝန်ဆောင်မှု',
+    alreadyRated: 'ဤစကားဝိုင်းကို အကဲဖြတ်ပြီးပါပြီ',
+    feedbackLabel: 'တုံ့ပြန်ချက်',
+    feedbackRequiredHint: 'သင့်တုံ့ပြန်ချက်ကို ပေးပါ',
+    feedbackRequiredLabel: 'လိုအပ်',
+    memberPlaceholder: 'ဖောက်သည်ဝန်ဆောင်မှု ဝန်ထမ်းများကို ရွေးပါ (အများအပြားရွေးနိုင်)',
+    memberRequiredHint: 'ဖောက်သည်ဝန်ဆောင်မှုကို ရွေးပါ',
+    productOption: 'ထုတ်ကုန်',
+    targetLabel: 'အကဲဖြတ်ရာ ပစ်မှတ်',
+    targetRequiredHint: 'အကဲဖြတ်ရာ ပစ်မှတ်ကို ရွေးပါ',
+  },
+  老挝语: {
+    agentOption: 'ບໍລິການລູກຄ້າ',
+    alreadyRated: 'ການສົນທະນານີ້ຖືກປະເມີນແລ້ວ',
+    feedbackLabel: 'ຄວາມຄິດເຫັນ',
+    feedbackRequiredHint: 'ກະລຸນາໃຫ້ຄວາມຄິດເຫັນຂອງທ່ານ',
+    feedbackRequiredLabel: 'ຈຳເປັນ',
+    memberPlaceholder: 'ເລືອກພະນັກງານບໍລິການລູກຄ້າ (ເລືອກໄດ້ຫຼາຍ)',
+    memberRequiredHint: 'ກະລຸນາເລືອກບໍລິການລູກຄ້າ',
+    productOption: 'ສິນຄ້າ',
+    targetLabel: 'ເປົ້າໝາຍການປະເມີນ',
+    targetRequiredHint: 'ກະລຸນາເລືອກເປົ້າໝາຍການປະເມີນ',
+  },
 };
 
 export interface CsatConfig extends CsatCopy {
@@ -62,15 +181,24 @@ export interface CsatInvite {
   endedReason: string;
   feedback: string;
   id: string;
+  /** 同一会话其他评价提交后，未提交邀评的失效来源 */
+  invalidatedByInviteId?: string;
   inviteAt: string;
   inviteStatus: 'failed' | 'success';
   language: CsatLanguage;
   messages: CsatConversationMessage[];
   participantIds: string[];
   rating?: number;
+  /** 本次会话全部成功分配或接管过的成员快照 */
+  receptionMembers?: CsatReceptionMember[];
   sessionId: string;
-  source: 'demo' | 'seed';
+  sessionStatus?: 'active' | 'ended';
+  source: 'demo' | 'manual' | 'seed';
   submittedAt?: string;
+  /** 1～3 星客户选择的评价对象 */
+  targetMemberIds?: string[];
+  targetMemberNames?: string[];
+  targetType?: CsatTargetType;
   teamId: string;
 }
 
@@ -140,6 +268,26 @@ const MEMBER_SEEDS: Record<string, Array<{ id: string; name: string }>> = {
   ],
 };
 
+function snapshotMembers(teamId: string, assigneeId?: string, participantIds: string[] = []): CsatReceptionMember[] {
+  const seeds = MEMBER_SEEDS[teamId] ?? MEMBER_SEEDS['100001'] ?? [];
+  const byId = new Map(seeds.map((member) => [member.id, member.name]));
+  return [...new Set([assigneeId, ...participantIds].filter((id): id is string => Boolean(id)))]
+    .map((id) => ({ id, kind: id.includes('-ai-') ? 'ai' as const : 'human' as const, name: byId.get(id) ?? MEMBER_NAMES[id] ?? id }));
+}
+
+function targetForRating(rating: number | undefined, index: number, members: CsatReceptionMember[]) {
+  if (!rating || rating >= 4) return undefined;
+  const mode = index % 3;
+  if (members.length === 0) return { targetType: 'agent' as const, targetMemberIds: [], targetMemberNames: [] };
+  if (mode === 0) return { targetType: 'product' as const };
+  const picked = members.slice(0, index % 5 === 0 ? 2 : 1);
+  return {
+    targetMemberIds: picked.map((member) => member.id),
+    targetMemberNames: picked.map((member) => member.name),
+    targetType: 'agent' as const,
+  };
+}
+
 const CUSTOMERS = [
   '夜风', '小北', '老王', '苏打水', 'An Nguyễn', '阿哲', '小明同学', 'Nok', 'Mai Trần', '阿狸',
   '可乐加冰', 'Emily', '老K', '小鹿', '钢铁直男', '一颗糖', '阿伟', '阿KEN', 'Mook', 'Nadia',
@@ -166,9 +314,9 @@ const FEEDBACK_BY_RATING: Record<number, string[]> = {
   1: ['一直没有得到有效回复，体验很差。'],
 };
 
-/** 31 条有效评价的星级序列：17/8/3/2/1，近期也混合多档评分 */
+/** 31 条有效评价星级序列：1～5 星各 6～7 条，近 7 天每档均有样例 */
 const RATING_SEQUENCE = [
-  5, 5, 4, 5, 3, 5, 4, 5, 2, 5, 4, 5, 5, 1, 4, 5, 3, 5, 4, 5, 5, 2, 4, 5, 3, 5, 4, 5, 5, 4, 5,
+  5, 4, 3, 2, 1, 5, 4, 3, 2, 1, 5, 4, 5, 4, 3, 2, 1, 5, 4, 3, 2, 1, 5, 4, 3, 2, 1, 1, 4, 3, 2,
 ];
 
 const ISSUES = [
@@ -221,6 +369,8 @@ function regularInvites(now: number): CsatInvite[] {
     const feedbackPool = rating ? FEEDBACK_BY_RATING[rating] ?? [] : [];
     const feedback = rating ? feedbackPool[index % feedbackPool.length] ?? '' : '';
     const submittedAt = rating ? endedAt + Math.round(8 + random() * 42) * MINUTE : undefined;
+    const receptionMembers = snapshotMembers(channel.teamId, assignee?.id, participants);
+    const target = targetForRating(rating, index, receptionMembers);
     invites.push({
       assigneeId: assignee?.id,
       assigneeName: assignee?.name,
@@ -239,9 +389,14 @@ function regularInvites(now: number): CsatInvite[] {
       messages: baseMessages({ assigneeName: assignee?.name, createdAt, customerName, endedAt, issue }),
       participantIds: participants,
       rating,
+      receptionMembers,
       sessionId: `session-csat-${String(index + 1).padStart(3, '0')}`,
+      sessionStatus: 'ended',
       source: 'seed',
       submittedAt: submittedAt ? iso(submittedAt) : undefined,
+      targetMemberIds: target?.targetMemberIds,
+      targetMemberNames: target?.targetMemberNames,
+      targetType: target?.targetType,
       teamId: channel.teamId,
     });
   }
@@ -280,7 +435,9 @@ function demoInvites(now: number): CsatInvite[] {
         issue: { agent: '您好，已为您核实到订单，补发会在 30 分钟内到账。', customer: '你好，我刚充值的 328 元还没到账。' },
       }),
       participantIds: [],
+      receptionMembers: snapshotMembers('100001', 'member-owner'),
       sessionId: 'session-csat-widget-demo',
+      sessionStatus: 'ended',
       source: 'demo',
       teamId: '100001',
     },
@@ -302,7 +459,9 @@ function demoInvites(now: number): CsatInvite[] {
       messages: [],
       participantIds: [],
       rating: 5,
+      receptionMembers: snapshotMembers('100001', 'member-owner'),
       sessionId: 'session-20261104006',
+      sessionStatus: 'ended',
       source: 'demo',
       submittedAt: iso(chatEnded + 20 * MINUTE),
       teamId: '100001',
@@ -330,7 +489,9 @@ function demoInvites(now: number): CsatInvite[] {
         issue: { agent: '已为您登记退款申请，预计 1-3 个工作日到账。', customer: '订单退款怎么还没到账？' },
       }),
       participantIds: [],
+      receptionMembers: snapshotMembers('100003', 'member-mika'),
       sessionId: 'session-csat-expired-demo',
+      sessionStatus: 'ended',
       source: 'demo',
       teamId: '100003',
     },
@@ -377,7 +538,9 @@ function attachRealSessions(invites: CsatInvite[], now: number) {
       inviteAt: iso(endedAt + MINUTE),
       messages: [],
       participantIds: session.participants.filter((id) => id !== session.assigneeId),
+      receptionMembers: snapshotMembers(session.teamId, session.assigneeId, session.participants),
       sessionId: session.id,
+      sessionStatus: session.status === 'active' ? 'active' : 'ended',
       submittedAt: iso(submittedAt),
       teamId: session.teamId,
     };
@@ -427,6 +590,7 @@ export function sessionInviteEvents(invites: CsatInvite[], sessionId?: string): 
 
 export function inviteExpired(invite: CsatInvite, now = Date.now()): boolean {
   if (invite.rating) return false;
+  if (invite.sessionStatus === 'active' || !invite.endedAt) return false;
   return now - +new Date(invite.endedAt) >= CSAT_INVITE_VALID_HOURS * HOUR;
 }
 
@@ -464,12 +628,22 @@ function inRange(invite: CsatInvite, range: CsatReportRange): boolean {
 }
 
 export function buildCsatReport(records: CsatInvite[], filters: CsatReportFilters, range: CsatReportRange): CsatReportSnapshot {
-  const invites = records.filter((record) => record.inviteStatus === 'success'
+  const matched = records.filter((record) => record.inviteStatus === 'success'
     && inRange(record, range)
     && (!filters.teamIds.length || filters.teamIds.includes(record.teamId))
     && (!filters.channelIds.length || filters.channelIds.includes(record.channelId))
-    && (!filters.memberIds.length || (record.assigneeId ? filters.memberIds.includes(record.assigneeId) : false)));
-  const rows = invites.filter((record) => Boolean(record.rating));
+    && (!filters.memberIds.length || csatReceptionMemberIds(record).some((id) => filters.memberIds.includes(id))));
+  // 评价率分母与总评价数均按唯一会话统计，避免同一会话多次邀评重复计数
+  const invitedSessions = new Set(matched.map((record) => record.sessionId));
+  const ratedBySession = new Map<string, CsatInvite>();
+  for (const record of matched) {
+    if (!record.rating) continue;
+    const existing = ratedBySession.get(record.sessionId);
+    if (!existing || +new Date(record.submittedAt ?? 0) < +new Date(existing.submittedAt ?? 0)) {
+      ratedBySession.set(record.sessionId, record);
+    }
+  }
+  const rows = [...ratedBySession.values()];
   const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   for (const row of rows) counts[row.rating!] = (counts[row.rating!] ?? 0) + 1;
   const total = rows.length;
@@ -481,12 +655,18 @@ export function buildCsatReport(records: CsatInvite[], filters: CsatReportFilter
   }));
   return {
     distribution,
-    inviteCount: invites.length,
-    rate: invites.length ? (total / invites.length) * 100 : null,
+    inviteCount: invitedSessions.size,
+    rate: invitedSessions.size ? (total / invitedSessions.size) * 100 : null,
     rows,
     satisfaction: total ? (positive / total) * 100 : null,
     total,
   };
+}
+
+/** 报告评分筛选只影响明细与 CSV，不影响指标与分布 */
+export function filterCsatRowsByRating(rows: CsatInvite[], ratings: number[]): CsatInvite[] {
+  if (!ratings.length) return rows;
+  return rows.filter((row) => Boolean(row.rating) && ratings.includes(row.rating!));
 }
 
 export function splitGraphemes(value: string): string[] {
@@ -506,4 +686,56 @@ export function truncateGraphemes(value: string, max: number): string {
 
 export function formatCsatPercent(value: null | number): string {
   return value === null || !Number.isFinite(value) ? '—' : `${value.toFixed(1)}%`;
+}
+
+/** 接待成员快照；旧数据缺少快照时按归属成员 + 参与成员兜底 */
+export function csatReceptionMembers(invite: CsatInvite): CsatReceptionMember[] {
+  if (invite.receptionMembers?.length) return invite.receptionMembers;
+  const ids = [...new Set([invite.assigneeId, ...invite.participantIds].filter((id): id is string => Boolean(id)))];
+  return ids.map((id) => ({
+    id,
+    kind: id.includes('-ai-') ? 'ai' : 'human',
+    name: id === invite.assigneeId ? invite.assigneeName || MEMBER_NAMES[id] || id : MEMBER_NAMES[id] || id,
+  }));
+}
+
+export function csatReceptionMemberIds(invite: CsatInvite): string[] {
+  return csatReceptionMembers(invite).map((member) => member.id);
+}
+
+/** 报告与导出使用的中文评价对象文本 */
+export function csatTargetSummary(invite: CsatInvite, labels = { agent: '客服', product: '产品' }): string {
+  if (!invite.targetType || (invite.rating && invite.rating >= 4)) return '—';
+  if (invite.targetType === 'product') return labels.product;
+  const names = invite.targetMemberNames?.length
+    ? invite.targetMemberNames
+    : invite.targetMemberIds?.map((id) => csatReceptionMembers(invite).find((member) => member.id === id)?.name || id) ?? [];
+  return names.length ? `${labels.agent}：${names.join('、')}` : labels.agent;
+}
+
+export function resolveGlobalCsatCopy(config: CsatConfig, language: CsatLanguage): CsatCopy {
+  const preset = CSAT_PRESETS[language];
+  return language === config.language
+    ? { hint: config.hint || preset.hint, submit: config.submit || preset.submit, title: config.title || preset.title }
+    : preset;
+}
+
+export function resolveWebsiteCsatCopy(interfaceLanguage: string, config: CsatConfig): { copy: CsatCopy; language: CsatLanguage } {
+  const language = CSAT_LANGUAGES.includes(interfaceLanguage as CsatLanguage)
+    ? (interfaceLanguage as CsatLanguage)
+    : '英语';
+  if (language === config.language) return { copy: resolveGlobalCsatCopy(config, language), language };
+  if (CSAT_PRESETS[language]) return { copy: CSAT_PRESETS[language], language };
+  const fallback = config.language === '英语' ? resolveGlobalCsatCopy(config, '英语') : CSAT_PRESETS.英语;
+  return { copy: fallback, language: '英语' };
+}
+
+/** 网站界面语言：渠道配置为自动时跟随浏览器 / 链接参数 */
+export function resolveWebsiteInterfaceLanguage(language: string | undefined, requested = ''): string {
+  if (language && language !== '自动') return language;
+  const browserLanguage = (requested || (typeof navigator === 'undefined' ? '' : navigator.language)).toLowerCase();
+  if (browserLanguage.startsWith('zh-tw') || browserLanguage.startsWith('zh-hk')) return '繁体中文';
+  if (browserLanguage.startsWith('zh')) return '简体中文';
+  const map: Record<string, string> = { en: '英语', km: '高棉语', lo: '老挝语', my: '缅甸语', th: '泰语', vi: '越南语' };
+  return map[browserLanguage.split('-')[0] ?? ''] ?? '英语';
 }

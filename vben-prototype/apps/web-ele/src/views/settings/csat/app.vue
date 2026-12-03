@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { CsatConfig } from '#/features/csat/csat-data';
+import type { CsatConfig, CsatTargetType } from '#/features/csat/csat-data';
 
 import { computed, reactive, ref } from 'vue';
 
@@ -11,6 +11,7 @@ import {
   countGraphemes,
   CSAT_LANGUAGES,
   CSAT_PRESETS,
+  CSAT_SYSTEM_COPY,
   truncateGraphemes,
 } from '#/features/csat/csat-data';
 import { useCsatStore } from '#/features/csat/csat-store';
@@ -44,6 +45,13 @@ const previewFeedback = ref('');
 const previewSubmitting = ref(false);
 const previewSubmitted = ref(false);
 const previewTime = ref('');
+const previewTargetType = ref<CsatTargetType>();
+const previewTargetMemberIds = ref<string[]>([]);
+const previewMembers = [
+  { id: 'preview-agent-a', kind: 'human' as const, name: '林晓' },
+  { id: 'preview-agent-b', kind: 'human' as const, name: '周楠' },
+  { id: 'preview-agent-ai', kind: 'ai' as const, name: '小星' },
+];
 
 const previewCopy = computed(() => {
   const preset = CSAT_PRESETS[draft.value.language];
@@ -53,6 +61,10 @@ const previewCopy = computed(() => {
     title: draft.value.title.trim() || preset.title,
   };
 });
+const previewSystemCopy = computed(() => CSAT_SYSTEM_COPY[draft.value.language]);
+const previewTargetNames = computed(() => previewTargetMemberIds.value
+  .map((id) => previewMembers.find((member) => member.id === id)?.name)
+  .filter((name): name is string => Boolean(name)));
 
 const titleCount = computed(() => countGraphemes(draft.value.title));
 const hintCount = computed(() => countGraphemes(draft.value.hint));
@@ -109,6 +121,8 @@ function resetPreview() {
   previewSubmitting.value = false;
   previewSubmitted.value = false;
   previewTime.value = '';
+  previewTargetType.value = undefined;
+  previewTargetMemberIds.value = [];
 }
 
 function submitPreview() {
@@ -125,21 +139,21 @@ function submitPreview() {
 
 <template>
   <PageShell :can-access="canAccess" :member-name="member?.name">
-    <div class="csat-settings" :class="{ 'is-disabled': !draft.enabled }">
-      <div class="csat-config">
-        <section class="ui-card csat-switch-card">
-          <div class="csat-switch-copy">
-            <h2>启用 CSAT</h2>
-            <p>会话结束后自动邀请客户评价服务体验，帮助您追踪客户满意度趋势，发现需要改进的服务环节。</p>
-          </div>
-          <ElSwitch v-model="draft.enabled" aria-label="启用 CSAT" />
-        </section>
+    <div class="csat-settings">
+      <section class="ui-card csat-switch-card">
+        <div class="csat-switch-copy">
+          <h2>启用 CSAT</h2>
+          <p>启用后，系统将在符合条件的会话中邀请客户评价服务体验，帮助您了解客户满意度并改进服务质量。</p>
+        </div>
+        <ElSwitch v-model="draft.enabled" aria-label="启用 CSAT" />
+      </section>
 
+      <div class="csat-config">
         <section v-if="draft.enabled" class="ui-card csat-copy-card">
           <header class="csat-copy-head">
             <h2 class="ui-card-title">评价文案配置</h2>
             <ElButton class="csat-restore" link @click="restoreDefaults">
-              <QIcon name="refresh" :size="14" />
+              <QIcon name="refresh" :size="16" />
               <span>恢复默认文案</span>
             </ElButton>
           </header>
@@ -218,12 +232,19 @@ function submitPreview() {
               :hint="previewCopy.hint"
               :rating="previewRating"
               :readonly="previewSubmitted"
+              :reception-members="previewMembers"
               :submitting="previewSubmitting"
               :submit-label="previewCopy.submit"
+              :system-copy="previewSystemCopy"
+              :target-member-ids="previewTargetMemberIds"
+              :target-member-names="previewTargetNames"
+              :target-type="previewTargetType"
               :time-text="previewTime"
               :title="previewSubmitted ? '客户满意度' : previewCopy.title"
               @update:feedback="previewFeedback = $event"
               @update:rating="previewRating = $event"
+              @update:target-member-ids="previewTargetMemberIds = $event"
+              @update:target-type="previewTargetType = $event"
               @submit="submitPreview"
             />
           </div>
@@ -252,10 +273,6 @@ function submitPreview() {
   align-items: start;
 }
 
-.csat-settings.is-disabled {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .csat-config {
   display: flex;
   min-width: 0;
@@ -265,17 +282,21 @@ function submitPreview() {
 
 .csat-switch-card {
   display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 106px;
+  grid-column: 1 / -1;
   gap: 16px;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 16px;
+  padding: 20px;
 }
 
 .csat-switch-copy h2 {
   margin: 0;
   color: var(--ui-ink);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 22px;
 }
 
@@ -288,7 +309,7 @@ function submitPreview() {
 }
 
 .csat-copy-card {
-  padding: 16px;
+  padding: 20px;
 }
 
 .csat-copy-head {
@@ -301,9 +322,11 @@ function submitPreview() {
 
 .csat-restore {
   flex: none;
-  padding: 0;
+  height: 28px;
+  padding: 0 6px;
   color: var(--ui-accent);
   font-size: 12px;
+  border-radius: 8px;
 }
 
 .csat-restore :deep(span) {
@@ -323,7 +346,8 @@ function submitPreview() {
 .csat-field > label {
   padding-top: 7px;
   color: var(--ui-ink-secondary);
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 18px;
 }
 
@@ -338,7 +362,11 @@ function submitPreview() {
 }
 
 .csat-field-control :deep(.el-input__wrapper) {
-  border-radius: var(--ui-radius-control);
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 8px;
   box-shadow: 0 0 0 1px var(--ui-control-line) inset;
 }
 
@@ -355,8 +383,12 @@ function submitPreview() {
 }
 
 .csat-language-select :deep(.el-select__wrapper) {
+  box-sizing: border-box;
+  height: 32px;
   min-height: 32px;
-  border-radius: var(--ui-radius-control);
+  padding: 4px 12px;
+  font-size: 13px;
+  border-radius: 8px;
   box-shadow: 0 0 0 1px var(--ui-control-line) inset;
 }
 
@@ -400,13 +432,21 @@ function submitPreview() {
   gap: 8px;
 }
 
+.card-actions :deep(.el-button) {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+}
+
 .csat-preview-panel {
   min-width: 0;
   align-self: start;
 }
 
 .csat-preview-card {
-  padding: 16px;
+  padding: 20px;
 }
 
 .csat-preview-head {

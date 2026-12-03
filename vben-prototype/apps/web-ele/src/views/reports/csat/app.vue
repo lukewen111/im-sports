@@ -9,6 +9,7 @@ import {
   ElButton,
   ElDatePicker,
   ElDialog,
+  ElMessage,
   ElOption,
   ElPagination,
   ElRate,
@@ -20,11 +21,16 @@ import {
 
 import QIcon from '#/components/q-icon/QIcon.vue';
 import ChannelBrandIcon from '#/features/channels/ChannelBrandIcon.vue';
+import { channelMeta } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
 import CsatCard from '#/features/csat/CsatCard.vue';
 import {
   buildCsatReport,
+  csatReceptionMembers,
+  csatTargetSummary,
   CSAT_INVITE_SENT_EVENT,
+  CSAT_SYSTEM_COPY,
+  filterCsatRowsByRating,
   formatCsatPercent,
   resolveCsatRange,
   sessionInviteEvents,
@@ -106,6 +112,7 @@ const refreshing = ref(false);
 const page = ref(1);
 const pageSize = ref(20);
 const ratingSort = ref<'asc' | 'desc' | null>(null);
+const ratingFilter = ref<number[]>([]);
 
 const range = computed(() => resolveCsatRange(
   'custom',
@@ -135,8 +142,10 @@ const distributionColors: Record<number, string> = {
 };
 const distributionColor = (rating: number) => distributionColors[rating] ?? '#ffb400';
 
+/** 评分筛选只作用于明细与 CSV，不影响顶部指标和评分分布 */
+const filteredRows = computed(() => filterCsatRowsByRating(report.value?.rows ?? [], ratingFilter.value));
 const sortedRows = computed(() => {
-  const rows = [...(report.value?.rows ?? [])];
+  const rows = [...filteredRows.value];
   return rows.sort((left, right) => {
     if (ratingSort.value) {
       const diff = (left.rating ?? 0) - (right.rating ?? 0);
@@ -146,14 +155,14 @@ const sortedRows = computed(() => {
   });
 });
 const pagedRows = computed(() => sortedRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
-const total = computed(() => report.value?.total ?? 0);
+/** 分页总数展示当前筛选后的明细数量 */
+const total = computed(() => sortedRows.value.length);
 const updatedAt = computed(() => formatZonedTime(now.value, offset.value));
 
 const selected = ref<CsatInvite>();
 const sessionOpen = ref(false);
 
-const sessionMessages = computed<CsatConversationMessage[]>(() => {
-  const record = selected.value;
+function conversationMessagesFor(record?: CsatInvite): CsatConversationMessage[] {
   if (!record) return [];
   const session = serviceStore.sessionById(record.sessionId);
   if (session) {
@@ -167,10 +176,52 @@ const sessionMessages = computed<CsatConversationMessage[]>(() => {
       }));
   }
   return record.messages;
-});
+}
+
+const sessionMessages = computed<CsatConversationMessage[]>(() => conversationMessagesFor(selected.value));
 
 /** 会话历史中的邀评系统事件，按邀评 ID 去重，失败邀评不生成 */
 const inviteEvents = computed(() => sessionInviteEvents(csat.records, selected.value?.sessionId));
+
+interface SessionTimelineItem {
+  at: number;
+  invite?: CsatInvite;
+  key: string;
+  kind: 'invite' | 'message' | 'result';
+  message?: CsatConversationMessage;
+}
+
+/** 消息、邀评系统事件和评价结果统一按发生时间排序 */
+const sessionTimeline = computed<SessionTimelineItem[]>(() => {
+  const record = selected.value;
+  const items: SessionTimelineItem[] = sessionMessages.value.map((message, index) => ({
+    at: +new Date(message.sentAt),
+    key: `message-${index}-${message.sentAt}`,
+    kind: 'message',
+    message,
+  }));
+  for (const invite of inviteEvents.value) {
+    items.push({
+      at: +new Date(invite.inviteAt),
+      invite,
+      key: `invite-${invite.id}`,
+      kind: 'invite',
+    });
+  }
+  if (record?.rating) {
+    items.push({
+      at: +new Date(record.submittedAt ?? record.inviteAt),
+      invite: record,
+      key: `result-${record.id}`,
+      kind: 'result',
+    });
+  }
+  return items.sort((left, right) => left.at - right.at);
+});
+
+function messageListOf(item: SessionTimelineItem): CsatConversationMessage[] {
+  return item.message ? [item.message] : [];
+}
 
 function pad(value: number) {
   return String(value).padStart(2, '0');
@@ -194,13 +245,18 @@ function channelType(channelId: string): ChannelType {
   return channelOf(channelId)?.type ?? 'web-widget';
 }
 
-function memberName(memberId?: string) {
-  return memberId ? teamStore.memberById(memberId)?.name : undefined;
+function channelTypeLabel(channelId: string) {
+  return channelMeta[channelType(channelId)]?.label ?? '渠道';
 }
 
-function participantText(row: CsatInvite) {
-  const names = row.participantIds.map((id) => memberName(id)).filter((name): name is string => Boolean(name));
+/** 报告统一展示全部接待成员，不再区分归属成员与参与成员 */
+function receptionText(row: CsatInvite) {
+  const names = csatReceptionMembers(row).map((member) => member.name);
   return names.length ? names.join('、') : '—';
+}
+
+function targetText(row: CsatInvite) {
+  return csatTargetSummary(row);
 }
 
 function customerInitial(name: string) {
@@ -238,10 +294,10 @@ function openSession(row: CsatInvite) {
   sessionOpen.value = true;
 }
 
-function messageName(message: CsatConversationMessage) {
-  if (message.role === 'customer') return selected.value?.customerName || '客户';
+function messageName(message: CsatConversationMessage, record = selected.value) {
+  if (message.role === 'customer') return record?.customerName || '客户';
   if (message.role === 'ai') return message.senderName || 'AI 成员';
-  return message.senderName || selected.value?.assigneeName || '客服';
+  return message.senderName || record?.assigneeName || '客服';
 }
 
 function messageAvatarKey(message: CsatConversationMessage) {
@@ -254,9 +310,65 @@ function messageInitial(message: CsatConversationMessage) {
   return avatarText(messageName(message));
 }
 
+function csvCell(value: string) {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+/** CSV 聊天内容与会话记录弹窗使用相同的消息范围和顺序 */
+function chatContentOf(row: CsatInvite) {
+  const events = [
+    ...conversationMessagesFor(row).map((message) => ({
+      at: +new Date(message.sentAt),
+      text: message.role === 'system'
+        ? `[${formatDateTime(message.sentAt)}] ${message.content}`
+        : `[${formatDateTime(message.sentAt)}] ${messageName(message, row)}：${message.content}`,
+    })),
+    ...sessionInviteEvents(csat.records, row.sessionId).map((invite) => ({
+      at: +new Date(invite.inviteAt),
+      text: `[${formatDateTime(invite.inviteAt)}] ${CSAT_INVITE_SENT_EVENT}`,
+    })),
+  ];
+  return events.sort((left, right) => left.at - right.at).map((event) => event.text).join('\n');
+}
+
+function exportCsv() {
+  const rows = sortedRows.value;
+  if (!rows.length) {
+    ElMessage.warning('暂无可导出的数据');
+    return;
+  }
+  const header = ['客户', '会话 ID', '评分', '评价对象', '评价内容', '接待成员', '渠道', '会话创建时间', '评价时间', '聊天内容'];
+  const lines = rows.map((row) => [
+    row.customerName,
+    row.sessionId,
+    String(row.rating ?? ''),
+    targetText(row),
+    row.feedback || '—',
+    receptionText(row),
+    `${channelTypeLabel(row.channelId)} ${channelName(row.channelId)}`,
+    formatDateTime(row.createdAt),
+    formatDateTime(row.submittedAt),
+    chatContentOf(row),
+  ].map(csvCell).join(','));
+  const content = `\uFEFF${[header.map(csvCell).join(','), ...lines].join('\r\n')}`;
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const timestamp = new Date();
+  const stamp = `${timestamp.getFullYear()}${pad(timestamp.getMonth() + 1)}${pad(timestamp.getDate())}-${pad(timestamp.getHours())}${pad(timestamp.getMinutes())}`;
+  link.href = url;
+  link.download = `客户满意度_${stamp}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 watch([teamIds, channelIds, memberIds, customRange], () => {
   page.value = 1;
   touchNow();
+}, { deep: true });
+
+watch(ratingFilter, () => {
+  page.value = 1;
 }, { deep: true });
 
 watch(pageSize, () => {
@@ -284,7 +396,7 @@ onMounted(() => {
       <div class="report-actions">
         <span class="report-updated">数据更新于 {{ updatedAt }}</span>
         <ElButton class="ui-btn-outline" :loading="refreshing" @click="refresh">
-          <QIcon name="refresh" :size="15" />刷新
+          <QIcon name="refresh" :size="16" />刷新
         </ElButton>
       </div>
     </header>
@@ -339,7 +451,7 @@ onMounted(() => {
         </ElSelect>
 
         <div class="range-field" :class="{ 'is-invalid': rangeInvalid }">
-          <QIcon name="clock" :size="14" class="range-icon" />
+          <QIcon name="clock" :size="16" class="range-icon" />
           <span class="range-value">{{ rangeText }}</span>
           <div class="range-picker">
             <ElDatePicker
@@ -366,7 +478,7 @@ onMounted(() => {
             <h2 class="ui-card-title">总评价数</h2>
             <ElTooltip content="收到的评价总数" effect="dark" placement="top" :show-after="100">
               <span class="csat-metric-info" tabindex="0" aria-label="收到的评价总数">
-                <QIcon name="info" :size="14" />
+                <QIcon name="info" :size="16" />
               </span>
             </ElTooltip>
           </div>
@@ -379,7 +491,7 @@ onMounted(() => {
             <h2 class="ui-card-title">客户满意度</h2>
             <ElTooltip content="(4星评价数 + 5星评价数)/总评价数*100" effect="dark" placement="top" :show-after="100">
               <span class="csat-metric-info" tabindex="0" aria-label="(4星评价数 + 5星评价数)/总评价数*100">
-                <QIcon name="info" :size="14" />
+                <QIcon name="info" :size="16" />
               </span>
             </ElTooltip>
           </div>
@@ -392,7 +504,7 @@ onMounted(() => {
             <h2 class="ui-card-title">评价率</h2>
             <ElTooltip content="总评价数/发送的CSAT调查会话总数*100" effect="dark" placement="top" :show-after="100">
               <span class="csat-metric-info" tabindex="0" aria-label="总评价数/发送的CSAT调查会话总数*100">
-                <QIcon name="info" :size="14" />
+                <QIcon name="info" :size="16" />
               </span>
             </ElTooltip>
           </div>
@@ -437,92 +549,115 @@ onMounted(() => {
         <header class="csat-section-head">
           <div class="csat-section-title">
             <h2 class="ui-card-title">评价明细</h2>
-            <span class="csat-section-note">{{ total }} 条</span>
+          </div>
+          <div class="csat-table-tools">
+            <ElSelect
+              v-model="ratingFilter"
+              class="csat-rating-filter"
+              collapse-tags
+              collapse-tags-tooltip
+              clearable
+              multiple
+              placeholder="全部评分"
+            >
+              <ElOption v-for="rating in [5, 4, 3, 2, 1]" :key="rating" :label="`${rating} 星`" :value="rating" />
+            </ElSelect>
+            <ElButton class="ui-btn-outline" @click="exportCsv">
+              <QIcon name="arrow-up-bracket" :size="16" />
+              导出
+            </ElButton>
           </div>
         </header>
 
-        <ElTable
-          :data="pagedRows"
-          empty-text="暂无评价数据"
-          row-key="id"
-          class="csat-table"
-          table-layout="fixed"
-        >
-          <ElTableColumn label="客户" width="108">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span class="csat-customer">
-                <i class="csat-customer-avatar" :style="{ backgroundColor: avatarColor(row.customerId) }">{{ customerInitial(row.customerName) }}</i>
-                <b>{{ row.customerName }}</b>
-              </span>
-            </template>
-          </ElTableColumn>
+        <div class="csat-table-scroll">
+          <ElTable
+            :data="pagedRows"
+            empty-text="暂无评价数据"
+            row-key="id"
+            class="csat-table"
+            table-layout="fixed"
+          >
+            <ElTableColumn label="客户" width="108">
+              <template #default="{ row }: { row: CsatInvite }">
+                <span class="csat-customer">
+                  <i class="csat-customer-avatar" :style="{ backgroundColor: avatarColor(row.customerId) }">{{ customerInitial(row.customerName) }}</i>
+                  <b>{{ row.customerName }}</b>
+                </span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn label="会话 ID" width="150">
-            <template #default="{ row }: { row: CsatInvite }">
-              <button type="button" class="csat-session-link" @click="openSession(row)">{{ row.sessionId }}</button>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn label="会话 ID" width="168">
+              <template #default="{ row }: { row: CsatInvite }">
+                <button type="button" class="csat-session-link" @click="openSession(row)">{{ row.sessionId }}</button>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn width="108">
-            <template #header>
-              <button
-                type="button"
-                class="sort-button"
-                :class="{ 'is-active': ratingSort !== null }"
-                @click="toggleRatingSort"
-              >
-                评分
-                <QIcon :name="ratingSortIcon()" :size="12" />
-              </button>
-            </template>
-            <template #default="{ row }: { row: CsatInvite }">
-              <ElRate :model-value="row.rating ?? 0" disabled :size="'small'" color="#ffb400" disabled-void-color="#e5e6eb" />
-            </template>
-          </ElTableColumn>
+            <ElTableColumn class-name="csat-rating-col" label-class-name="csat-rating-col" width="136">
+              <template #header>
+                <button
+                  type="button"
+                  class="sort-button"
+                  :class="{ 'is-active': ratingSort !== null }"
+                  @click="toggleRatingSort"
+                >
+                  评分
+                  <QIcon :name="ratingSortIcon()" :size="12" />
+                </button>
+              </template>
+              <template #default="{ row }: { row: CsatInvite }">
+                <ElRate :model-value="row.rating ?? 0" disabled :size="'small'" color="#ffb400" disabled-void-color="#e5e6eb" />
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn label="评价内容" width="168">
-            <template #default="{ row }: { row: CsatInvite }">
-              <ElTooltip v-if="row.feedback" :content="row.feedback" effect="dark" placement="top" :show-after="150">
-                <span class="csat-feedback-cell">{{ row.feedback }}</span>
-              </ElTooltip>
-              <span v-else class="csat-muted">—</span>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn class-name="csat-target-col" label-class-name="csat-target-col" label="评价对象" width="196">
+              <template #default="{ row }: { row: CsatInvite }">
+                <ElTooltip v-if="targetText(row) !== '—'" :content="targetText(row)" effect="dark" placement="top" :show-after="150">
+                  <span class="csat-target-text">{{ targetText(row) }}</span>
+                </ElTooltip>
+                <span v-else class="csat-muted">—</span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn label="归属成员" width="90">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span v-if="row.assigneeId" class="csat-member">{{ memberName(row.assigneeId) || row.assigneeName }}</span>
-              <span v-else class="csat-muted">—</span>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn label="评价内容" width="216">
+              <template #default="{ row }: { row: CsatInvite }">
+                <ElTooltip v-if="row.feedback" :content="row.feedback" effect="dark" placement="top" :show-after="150">
+                  <span class="csat-feedback-cell">{{ row.feedback }}</span>
+                </ElTooltip>
+                <span v-else class="csat-muted">—</span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn label="参与成员" width="108">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span :class="row.participantIds.length ? 'csat-participant' : 'csat-muted'">{{ participantText(row) }}</span>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn label="接待成员" width="168">
+              <template #default="{ row }: { row: CsatInvite }">
+                <ElTooltip v-if="receptionText(row) !== '—'" :content="receptionText(row)" effect="dark" placement="top" :show-after="150">
+                  <span class="csat-participant">{{ receptionText(row) }}</span>
+                </ElTooltip>
+                <span v-else class="csat-muted">—</span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn label="渠道" width="138">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span class="csat-channel">
-                <ChannelBrandIcon :size="15" :type="channelType(row.channelId)" />
-                <span>{{ channelName(row.channelId) }}</span>
-              </span>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn label="渠道" width="148">
+              <template #default="{ row }: { row: CsatInvite }">
+                <span class="csat-channel">
+                  <ChannelBrandIcon :size="15" :type="channelType(row.channelId)" />
+                  <span>{{ channelName(row.channelId) }}</span>
+                </span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn align="right" label="会话创建时间" width="140">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span class="csat-time">{{ formatDateTime(row.createdAt) }}</span>
-            </template>
-          </ElTableColumn>
+            <ElTableColumn align="right" label="会话创建时间" width="148">
+              <template #default="{ row }: { row: CsatInvite }">
+                <span class="csat-time">{{ formatDateTime(row.createdAt) }}</span>
+              </template>
+            </ElTableColumn>
 
-          <ElTableColumn align="right" label="评价时间" width="140">
-            <template #default="{ row }: { row: CsatInvite }">
-              <span class="csat-time">{{ formatDateTime(row.submittedAt) }}</span>
-            </template>
-          </ElTableColumn>
-        </ElTable>
+            <ElTableColumn align="right" label="评价时间" width="148">
+              <template #default="{ row }: { row: CsatInvite }">
+                <span class="csat-time">{{ formatDateTime(row.submittedAt) }}</span>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
 
         <footer class="csat-pagination">
           <ElPagination
@@ -539,64 +674,73 @@ onMounted(() => {
 
     <ElDialog v-model="sessionOpen" class="csat-session-dialog" width="760px" title="会话记录" destroy-on-close>
       <section class="csat-session-messages">
-          <div v-for="(message, index) in sessionMessages" :key="`${message.sentAt}-${index}`">
-            <div
-              v-if="message.role === 'system'"
-              class="csat-system-event"
-              :class="{ 'is-start': message.content === '会话开始' }"
-            >
-              <template v-if="message.content === '会话开始'">
-                <span class="csat-system-line"></span>
-                <span class="csat-system-pill">{{ message.content }} · {{ formatChatTime(message.sentAt) }}</span>
-                <span class="csat-system-line"></span>
-              </template>
-              <span v-else class="csat-system-text">{{ message.content }} · {{ formatChatTime(message.sentAt) }}</span>
-            </div>
-            <div v-else :class="['csat-session-msg', message.role]">
-              <i
-                class="csat-session-avatar"
-                :class="{ 'is-ai': message.role === 'ai' }"
-                :style="{ backgroundColor: avatarColor(messageAvatarKey(message)), color: '#fff' }"
+        <template v-for="item in sessionTimeline" :key="item.key">
+          <template v-if="item.kind === 'message'">
+            <div v-for="message in messageListOf(item)" :key="item.key">
+              <div
+                v-if="message.role === 'system'"
+                class="csat-system-event"
+                :class="{ 'is-start': message.content === '会话开始' }"
               >
-                {{ messageInitial(message) }}
-                <em v-if="message.role === 'ai'" class="csat-ai-badge">AI</em>
-              </i>
-              <div class="csat-session-main">
-                <span class="csat-session-sender">{{ messageName(message) }}</span>
-                <div
-                  class="csat-session-bubble"
-                  :class="message.role === 'customer' ? 'is-customer' : 'is-agent'"
+                <template v-if="message.content === '会话开始'">
+                  <span class="csat-system-line"></span>
+                  <span class="csat-system-pill">{{ message.content }} · {{ formatChatTime(message.sentAt) }}</span>
+                  <span class="csat-system-line"></span>
+                </template>
+                <span v-else class="csat-system-text">{{ message.content }} · {{ formatChatTime(message.sentAt) }}</span>
+              </div>
+              <div v-else :class="['csat-session-msg', message.role]">
+                <i
+                  class="csat-session-avatar"
+                  :class="{ 'is-ai': message.role === 'ai' }"
+                  :style="{ backgroundColor: avatarColor(messageAvatarKey(message)), color: '#fff' }"
                 >
-                  <p class="csat-session-text">{{ message.content }}</p>
-                  <div class="csat-session-meta">{{ formatChatTime(message.sentAt) }}</div>
+                  {{ messageInitial(message) }}
+                  <em v-if="message.role === 'ai'" class="csat-ai-badge">AI</em>
+                </i>
+                <div class="csat-session-main">
+                  <span class="csat-session-sender">{{ messageName(message) }}</span>
+                  <div
+                    class="csat-session-bubble"
+                    :class="message.role === 'customer' ? 'is-customer' : 'is-agent'"
+                  >
+                    <p class="csat-session-text">{{ message.content }}</p>
+                    <div class="csat-session-meta">{{ formatChatTime(message.sentAt) }}</div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-          <div v-if="!sessionMessages.length" class="csat-session-empty">暂无可见聊天记录</div>
+          </template>
 
-          <div v-for="invite in inviteEvents" :key="`invite-${invite.id}`" class="csat-system-event">
-            <span class="csat-system-text">{{ CSAT_INVITE_SENT_EVENT }} · {{ formatChatTime(invite.inviteAt) }}</span>
+          <div v-else-if="item.kind === 'invite' && item.invite" class="csat-system-event">
+            <span class="csat-system-text">{{ CSAT_INVITE_SENT_EVENT }} · {{ formatChatTime(item.invite.inviteAt) }}</span>
           </div>
 
-          <div v-if="selected?.rating" class="csat-session-result">
+          <div v-else-if="item.kind === 'result' && item.invite" class="csat-session-result">
             <i
               class="csat-session-avatar"
-              :style="{ backgroundColor: avatarColor(selected.customerId), color: '#fff' }"
+              :style="{ backgroundColor: avatarColor(item.invite.customerId), color: '#fff' }"
             >
-              {{ customerInitial(selected.customerName) }}
+              {{ customerInitial(item.invite.customerName) }}
             </i>
             <CsatCard
-              :feedback="selected.feedback"
+              :feedback="item.invite.feedback"
               hint=""
-              :rating="selected.rating"
+              :rating="item.invite.rating ?? 0"
               readonly
+              :reception-members="csatReceptionMembers(item.invite)"
               submit-label=""
-              :time-text="formatDateTime(selected.submittedAt)"
+              :system-copy="CSAT_SYSTEM_COPY.简体中文"
+              :target-member-ids="item.invite.targetMemberIds"
+              :target-member-names="item.invite.targetMemberNames"
+              :target-type="item.invite.targetType"
+              :time-text="formatDateTime(item.invite.submittedAt)"
               title="客户满意度"
             />
           </div>
-        </section>
+        </template>
+        <div v-if="!sessionTimeline.length" class="csat-session-empty">暂无可见聊天记录</div>
+      </section>
     </ElDialog>
   </div>
 </template>
@@ -612,6 +756,44 @@ onMounted(() => {
   color: var(--ui-ink-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.report-page :deep(.ui-card) {
+  padding: 20px;
+  border-radius: 16px;
+}
+
+.report-page .report-actions :deep(.el-button),
+.report-page .csat-table-tools :deep(.el-button) {
+  height: 32px;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+}
+
+.report-page .csat-toolbar {
+  gap: 8px;
+}
+
+.report-page .csat-filter-select :deep(.el-select__wrapper),
+.report-page .csat-rating-filter :deep(.el-select__wrapper) {
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+.report-page .range-field {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+.report-page .csat-section-head {
+  margin-bottom: 12px;
 }
 
 .csat-report-content {
@@ -790,9 +972,27 @@ onMounted(() => {
   align-items: baseline;
 }
 
-.csat-section-note {
-  color: var(--ui-ink-muted);
-  font-size: 12px;
+.csat-table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.csat-rating-filter {
+  width: 160px;
+}
+
+.csat-table-scroll {
+  min-width: 0;
+}
+
+.csat-table-scroll :deep(.csat-table) {
+  width: 100%;
+}
+
+.csat-table-scroll :deep(.csat-table .cell) {
+  padding: 0 16px;
 }
 
 .csat-stacked {
@@ -848,6 +1048,16 @@ onMounted(() => {
 
 .csat-legend-count {
   color: var(--ui-ink-muted);
+}
+
+.csat-table :deep(.csat-rating-col .cell) {
+  padding-right: 20px;
+  padding-left: 16px;
+}
+
+.csat-table :deep(.csat-target-col .cell) {
+  padding-right: 16px;
+  padding-left: 20px;
 }
 
 .csat-table :deep(.el-table__cell) {
@@ -925,7 +1135,8 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.csat-participant {
+.csat-participant,
+.csat-target-text {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

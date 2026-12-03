@@ -8,7 +8,8 @@ import QIcon from '#/components/q-icon/QIcon.vue';
 
 import { foregroundForTheme } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
-import CsatCard from '#/features/csat/CsatCard.vue';
+import CsatInviteCard from '#/features/csat/CsatInviteCard.vue';
+import type { CsatInvite } from '#/features/csat/csat-data';
 import { inviteExpired } from '#/features/csat/csat-data';
 import { useCsatStore } from '#/features/csat/csat-store';
 import { useDemoServiceStore } from '#/features/service/demo-store';
@@ -19,6 +20,8 @@ import WidgetGlyph from './WidgetGlyph.vue';
 
 type MessageKind = 'image' | 'text' | 'video';
 interface ClientMessage { content?: string; fileName?: string; fileSize?: number; fileUrl?: string; id: string; kind: MessageKind; role: 'agent' | 'customer' | 'system'; sentAt: string }
+interface CsatTimelineMessage { content?: string; csatInvite: CsatInvite; id: string; kind: 'csat'; role: 'system'; sentAt: string }
+type ClientTimelineItem = ClientMessage | CsatTimelineMessage;
 interface PendingAttachment extends Omit<ClientMessage, 'role' | 'sentAt'> { error?: string; retryFile?: File; status: 'failed' | 'uploaded' | 'uploading'; uploadedAt: number }
 interface ClientCopy { missingDescription: string; missingTitle: string; placeholder: string; unavailable: string; welcome: string }
 interface ConversationMeta { channelName: string; createdAt: string; id: string; status: 'active' | 'ended'; teamId: string }
@@ -106,7 +109,11 @@ const systemMessages = computed<ClientMessage[]>(() => {
       sentAt: message.sentAt,
     }));
 });
-const demoInvite = computed(() => csatStore.demoInviteForChannel(channel.value?.id));
+/** 同一会话可能有多条邀评：只要未过期或已提交，都在时间线中独立展示 */
+const csatInvites = computed(() => channel.value
+  ? csatStore.invitesForChannel(channel.value.id).filter((invite) => Boolean(invite.rating) || !inviteExpired(invite))
+  : []);
+const demoInvite = computed(() => csatInvites.value[0]);
 const demoPresetMessages = computed<ClientMessage[]>(() => {
   const invite = demoInvite.value;
   if (!invite) return [];
@@ -132,26 +139,21 @@ const demoPresetMessages = computed<ClientMessage[]>(() => {
     sentAt: message.sentAt,
   }));
 });
-const csatCardVisible = computed(() => {
-  const invite = demoInvite.value;
-  if (!invite) return false;
-  return Boolean(invite.rating) || !inviteExpired(invite);
-});
-const csatRating = ref(0);
-const csatFeedback = ref('');
-const csatSubmitting = ref(false);
-const csatError = ref('');
-const csatReadonly = computed(() => Boolean(demoInvite.value?.rating));
-const csatRatingValue = computed(() => demoInvite.value?.rating ?? csatRating.value);
-const csatFeedbackValue = computed(() => demoInvite.value?.rating ? demoInvite.value.feedback : csatFeedback.value);
-const csatTimeText = computed(() => demoInvite.value?.submittedAt ? formatChatTime(demoInvite.value.submittedAt) : '');
-watch(() => demoInvite.value?.id, () => {
-  csatRating.value = demoInvite.value?.rating ?? 0;
-  csatFeedback.value = demoInvite.value?.feedback ?? '';
-  csatError.value = '';
-}, { immediate: true });
-const visibleOwnMessages = computed(() => demoInvite.value ? messages.value.filter((message) => !message.id.startsWith('welcome-')) : messages.value);
-const timeline = computed(() => [...demoPresetMessages.value, ...visibleOwnMessages.value, ...systemMessages.value].sort((left, right) => +new Date(left.sentAt) - +new Date(right.sentAt)));
+const csatTimelineMessages = computed<CsatTimelineMessage[]>(() => csatInvites.value.map((invite) => ({
+  content: '',
+  csatInvite: invite,
+  id: `csat-card-${invite.id}`,
+  kind: 'csat' as const,
+  role: 'system' as const,
+  sentAt: invite.inviteAt,
+})));
+const visibleOwnMessages = computed(() => csatInvites.value.length ? messages.value.filter((message) => !message.id.startsWith('welcome-')) : messages.value);
+const timeline = computed<ClientTimelineItem[]>(() => [
+  ...demoPresetMessages.value,
+  ...visibleOwnMessages.value,
+  ...systemMessages.value,
+  ...csatTimelineMessages.value,
+].sort((left, right) => +new Date(left.sentAt) - +new Date(right.sentAt)));
 const visibleTimeline = computed(() => timeline.value.slice(Math.max(0, timeline.value.length - visibleCount.value)));
 const widgetVisible = computed(() => isMobile.value ? channel.value?.widgetMobileVisible : channel.value?.widgetDesktopVisible);
 const widgetPosition = computed(() => isMobile.value ? (channel.value?.widgetMobilePosition || channel.value?.widgetPosition) : channel.value?.widgetPosition);
@@ -304,19 +306,6 @@ function handleInputEnter(event: KeyboardEvent) {
   send();
 }
 function retry() { if (failedOutgoing.value.length > 0) sendMessages(failedOutgoing.value); }
-async function submitCsat() {
-  const invite = demoInvite.value;
-  if (!invite || invite.rating || csatRating.value < 1 || csatSubmitting.value) return;
-  csatSubmitting.value = true;
-  csatError.value = '';
-  try {
-    await csatStore.submitInvite(invite.id, csatRating.value, csatFeedback.value);
-  } catch {
-    csatError.value = '评价提交失败，请重试。';
-  } finally {
-    csatSubmitting.value = false;
-  }
-}
 function insertEmoji(emoji: string) {
   const start = textarea.value?.selectionStart ?? input.value.length; const end = textarea.value?.selectionEnd ?? input.value.length;
   input.value = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`; emojiOpen.value = false;
@@ -381,7 +370,18 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
         <div ref="messageArea" class="channel-client-messages" @scroll="handleScroll">
           <template v-for="(message, index) in visibleTimeline" :key="message.id">
             <div v-if="showDate(index)" class="channel-client-date-divider"><span>{{ messageDate(message.sentAt) }}</span></div>
-            <div v-if="message.role === 'system'" class="channel-client-system-event">{{ message.content }}</div>
+            <div v-if="'csatInvite' in message" class="channel-client-csat-row" :style="{ '--csat-accent': channel.themeColor }">
+              <div class="channel-client-csat-sender">
+                <span class="channel-client-csat-avatar">系统</span>
+                <span class="channel-client-csat-name">系统</span>
+              </div>
+              <CsatInviteCard
+                :invite="message.csatInvite"
+                mode="client"
+                :time-text="message.csatInvite.submittedAt ? formatChatTime(message.csatInvite.submittedAt) : ''"
+              />
+            </div>
+            <div v-else-if="message.role === 'system'" class="channel-client-system-event">{{ message.content }}</div>
             <div v-else class="channel-client-message-row" :class="`is-${message.role}`">
 <div class="channel-client-message">
               <button v-if="message.kind === 'image'" type="button" class="client-message-image-button" @click="zoomImage = message.fileUrl || ''"><img class="client-message-image" :src="message.fileUrl" :alt="message.fileName" /></button>
@@ -390,26 +390,6 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
             </div>
 </div>
           </template>
-          <div v-if="csatCardVisible" class="channel-client-csat-row" :style="{ '--csat-accent': channel.themeColor }">
-            <div class="channel-client-csat-sender">
-              <span class="channel-client-csat-avatar">系统</span>
-              <span class="channel-client-csat-name">系统</span>
-            </div>
-            <CsatCard
-              :error="csatError"
-              :feedback="csatFeedbackValue"
-              :hint="demoInvite?.copy.hint || ''"
-              :rating="csatRatingValue"
-              :readonly="csatReadonly"
-              :submitting="csatSubmitting"
-              :submit-label="demoInvite?.copy.submit || '提交'"
-              :time-text="csatTimeText"
-              :title="csatReadonly ? '客户满意度' : (demoInvite?.copy.title || '请评价本次服务')"
-              @update:feedback="csatFeedback = $event"
-              @update:rating="csatRating = $event"
-              @submit="submitCsat"
-            />
-          </div>
         </div>
         <button v-if="unread > 0" type="button" class="channel-client-new-messages" @click="scrollToEnd('smooth')">{{ unread }} 条新消息</button>
         <div class="channel-client-compose-status">

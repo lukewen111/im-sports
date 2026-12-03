@@ -57,6 +57,7 @@ import search from '../../assets/qingicon/search.svg?raw';
 import send from '../../assets/qingicon/send.svg?raw';
 import settings from '../../assets/qingicon/settings.svg?raw';
 import shield from '../../assets/qingicon/shield.svg?raw';
+import starSmile from '../../assets/qingicon/star-smile.svg?raw';
 import team from '../../assets/qingicon/team.svg?raw';
 import trash from '../../assets/qingicon/trash.svg?raw';
 import messenger from '../../assets/qingicon/brands/messenger.svg?raw';
@@ -123,6 +124,7 @@ export const iconMap: Record<string, string> = {
   'send': send,
   'settings': settings,
   'shield': shield,
+  'star-smile': starSmile,
   'team': team,
   'trash': trash,
   'translate': translate,

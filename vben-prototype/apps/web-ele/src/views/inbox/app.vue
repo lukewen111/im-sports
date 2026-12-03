@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import type { DemoAttachment, DemoMessage, DemoSession, DemoTranslation, SystemEventType } from '#/features/service/demo-store';
+import type { CsatInvite } from '#/features/csat/csat-data';
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElButton, ElDatePicker, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox, ElOption, ElPopover, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 import { QiArchive, QiAttachment, QiBookOpen, QiClock, QiCrossCircleCenter, QiCursorClick, QiEmojiSmile, QiInbox, QiInboxLine, QiMore, QiRobot, QiSearch, QiSendRight, QiTransfer, QiTranslate, QiUser, QiUser3 } from 'qingicon-vue';
 
+import QIcon from '#/components/q-icon/QIcon.vue';
+
 import type { ChannelType } from '#/features/channels/channel-data';
 
 import { channelMeta } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
 import CsatCard from '#/features/csat/CsatCard.vue';
-import { CSAT_INVITE_SENT_EVENT, sessionInviteEvents } from '#/features/csat/csat-data';
+import { csatReceptionMembers, CSAT_INVITE_SENT_EVENT, CSAT_SYSTEM_COPY, sessionInviteEvents } from '#/features/csat/csat-data';
 import { useCsatStore } from '#/features/csat/csat-store';
 import {
   isMessengerWindowExpired, messengerConnectionBrokenText, messengerRecallConnectionText,
@@ -321,6 +324,35 @@ const csatResult = computed(() => (active.value ? csatStore.evaluatedForSession(
 const csatResultTime = computed(() => (csatResult.value?.submittedAt ? formatChatTime(csatResult.value.submittedAt) : ''));
 /** 邀评系统事件只用于展示，不写入会话消息，避免影响未读、排序与消息计数 */
 const csatInviteEvents = computed(() => sessionInviteEvents(csatStore.records, active.value?.id));
+
+type InboxTimelineMessage = DemoMessage & { csatResult?: CsatInvite };
+
+/** 消息、邀评事件与评价结果按发生时间合并，避免全部堆到会话末尾 */
+const chatTimeline = computed<InboxTimelineMessage[]>(() => {
+  const items: InboxTimelineMessage[] = active.value ? active.value.messages.map((message) => ({ ...message })) : [];
+  for (const invite of csatInviteEvents.value) {
+    items.push({
+      content: CSAT_INVITE_SENT_EVENT,
+      id: `csat-invite-${invite.id}`,
+      kind: 'text',
+      role: 'system',
+      sentAt: invite.inviteAt,
+      success: true,
+    });
+  }
+  if (csatResult.value) {
+    items.push({
+      content: '',
+      csatResult: csatResult.value,
+      id: `csat-result-${csatResult.value.id}`,
+      kind: 'text',
+      role: 'system',
+      sentAt: csatResult.value.submittedAt ?? csatResult.value.inviteAt,
+      success: true,
+    });
+  }
+  return items.sort((left, right) => +new Date(left.sentAt) - +new Date(right.sentAt));
+});
 const customer = computed(() => store.customerById(active.value?.customerId));
 const customerIdentity = computed(() => identityOfCustomer(customer.value?.id));
 const info = computed(() => (active.value ? store.sessionInfo(active.value.id) : undefined));
@@ -345,6 +377,59 @@ const canSend = computed(() => {
   }
   return info.value.channelEnabled;
 });
+
+const manualInviteSending = ref(false);
+const csatChannelSupported = computed(() => ['web-widget', 'chat-page', 'telegram', 'messenger'].includes(activeChannelType.value));
+/** 手动邀评入口：仅当前接待人、进行中会话、支持渠道、CSAT 开启且尚未评价时展示 */
+const canShowManualInvite = computed(() => Boolean(
+  active.value
+  && active.value.status === 'active'
+  && canSend.value
+  && csatStore.enabled
+  && csatChannelSupported.value
+  && !csatResult.value,
+));
+const canManualInvite = computed(() => canShowManualInvite.value && !manualInviteSending.value);
+
+function receptionMembersOfSession(session: DemoSession) {
+  const ids = [...new Set([session.assigneeId, ...session.participants].filter((id): id is string => Boolean(id)))];
+  return ids.map((id) => {
+    const member = team.memberById(id);
+    return {
+      id,
+      kind: member?.kind === 'ai' ? 'ai' as const : 'human' as const,
+      name: member?.name || id,
+    };
+  });
+}
+
+async function sendManualInvite() {
+  const session = active.value;
+  if (!session || !canManualInvite.value) return;
+  manualInviteSending.value = true;
+  try {
+    await csatStore.sendManualInvite({
+      channelId: session.channelId,
+      channelLanguage: activeChannel.value?.language,
+      channelType: activeChannelType.value,
+      createdAt: session.createdAt,
+      customerId: session.customerId,
+      customerName: displayCustomerName(session.customerId),
+      endedAt: session.endedAt,
+      endedReason: session.endedReason,
+      receptionMembers: receptionMembersOfSession(session),
+      sessionId: session.id,
+      teamId: session.teamId,
+    });
+    ElMessage.success('已发送评价邀请');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    ElMessage.error(message === '本次会话已评价' ? '本次会话已评价' : '发送失败，请重试');
+  } finally {
+    manualInviteSending.value = false;
+  }
+}
+
 /** 输入区提示：按 PRD 原文列出当前命中的全部条件，不排优先级、不新增文案 */
 const composerNotes = computed<string[]>(() => {
   if (!active.value || channelDeleted.value) return [];
@@ -1111,14 +1196,14 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
         </div>
         <div class="head-actions">
           <button type="button" class="icon-action info-toggle" :aria-label="detailOpen ? '收起客户详情' : '展开客户详情'" :title="detailOpen ? '收起客户详情' : '展开客户详情'" @click="detailOpen = !detailOpen"><QiUser :size="18" /></button>
-          <ElDropdown trigger="click" placement="bottom-end" popper-class="inbox-more-menu" @command="onMoreCommand">
+          <ElDropdown v-if="active.status !== 'ended'" trigger="click" placement="bottom-end" popper-class="inbox-more-menu" @command="onMoreCommand">
             <button class="icon-action" aria-label="更多操作"><QiMore :size="18" /></button>
             <template #dropdown>
               <ElDropdownMenu>
-                <ElDropdownItem command="transfer" :disabled="active.status === 'ended' || !access.permissions.transfer">
+                <ElDropdownItem command="transfer" :disabled="!access.permissions.transfer">
                   <QiTransfer :size="14" /><span>转接</span>
                 </ElDropdownItem>
-                <ElDropdownItem command="end" :divided="true" :disabled="active.status === 'ended' || !access.permissions.end">
+                <ElDropdownItem command="end" :divided="true" :disabled="!access.permissions.end">
                   <QiCrossCircleCenter :size="14" /><span>结束</span>
                 </ElDropdownItem>
               </ElDropdownMenu>
@@ -1128,8 +1213,27 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       </header>
 
       <section ref="messagePane" class="messages">
-        <template v-for="message in active.messages" :key="message.id">
-          <div v-if="isSystem(message)" :class="['system-event', message.eventType === 'session-start' ? 'is-start' : 'is-plain']">
+        <template v-for="message in chatTimeline" :key="message.id">
+          <div v-if="message.csatResult" class="msg-row customer csat-result-row">
+            <i class="msg-avatar" :style="avatarStyle(customerIdentity)"><img v-if="customerIdentity.avatarUrl" :src="customerIdentity.avatarUrl" alt="" /><template v-else>{{ customerIdentity.initial }}</template></i>
+            <div class="csat-result-shell">
+              <CsatCard
+                :feedback="message.csatResult.feedback"
+                hint=""
+                :rating="message.csatResult.rating ?? 0"
+                readonly
+                :reception-members="csatReceptionMembers(message.csatResult)"
+                submit-label=""
+                :system-copy="CSAT_SYSTEM_COPY.简体中文"
+                :target-member-ids="message.csatResult.targetMemberIds"
+                :target-member-names="message.csatResult.targetMemberNames"
+                :target-type="message.csatResult.targetType"
+                :time-text="csatResultTime"
+                title="客户满意度"
+              />
+            </div>
+          </div>
+          <div v-else-if="isSystem(message)" :class="['system-event', message.eventType === 'session-start' ? 'is-start' : 'is-plain']">
             <template v-if="message.eventType === 'session-start'">
               <span class="system-line"></span>
               <span class="system-pill">{{ systemText(message) }}</span>
@@ -1201,24 +1305,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             </div>
           </div>
         </template>
-        <div v-for="invite in csatInviteEvents" :key="`invite-${invite.id}`" class="system-event is-plain">
-          <span class="system-text">{{ CSAT_INVITE_SENT_EVENT }} · {{ formatChatTime(invite.inviteAt) }}</span>
-        </div>
-        <div v-if="csatResult" class="msg-row customer csat-result-row">
-          <i class="msg-avatar" :style="avatarStyle(customerIdentity)"><img v-if="customerIdentity.avatarUrl" :src="customerIdentity.avatarUrl" alt="" /><template v-else>{{ customerIdentity.initial }}</template></i>
-          <div class="csat-result-shell">
-            <CsatCard
-              :feedback="csatResult.feedback"
-              hint=""
-              :rating="csatResult.rating ?? 0"
-              readonly
-              submit-label=""
-              :time-text="csatResultTime"
-              title="客户满意度"
-            />
-          </div>
-        </div>
-        <div v-if="!active.messages.length" class="messages-empty">暂无消息</div>
+        <div v-if="!chatTimeline.length" class="messages-empty">暂无消息</div>
       </section>
 
       <footer v-if="active.status === 'ended'" class="recall-bar">
@@ -1274,14 +1361,27 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             @keydown.enter.exact.prevent="send"
           ></textarea>
           <div class="composer-bar">
-            <button type="button" class="composer-icon" :class="{ active: emojiOpen }" :disabled="!canSend" aria-label="表情" @click="emojiOpen = !emojiOpen"><QiEmojiSmile :size="18" /></button>
-            <button type="button" class="composer-icon" :disabled="!canSend" aria-label="附件" @click="pickFiles"><QiAttachment :size="18" /></button>
+            <button type="button" class="composer-icon" :class="{ active: emojiOpen }" :disabled="!canSend" aria-label="表情" @click="emojiOpen = !emojiOpen"><QiEmojiSmile :size="16" /></button>
+            <button type="button" class="composer-icon" :disabled="!canSend" aria-label="附件" @click="pickFiles"><QiAttachment :size="16" /></button>
             <ElTooltip content="话术库" placement="top">
               <span class="canned-tip">
-                <button type="button" class="composer-icon" :disabled="!canSend" aria-label="话术库" @click="openCanned"><QiBookOpen :size="18" /></button>
+                <button type="button" class="composer-icon" :disabled="!canSend" aria-label="话术库" @click="openCanned"><QiBookOpen :size="16" /></button>
               </span>
             </ElTooltip>
-            <button type="button" class="send-btn" :disabled="!input.trim() || !canSend" aria-label="发送" @click="send"><QiSendRight :size="18" /></button>
+            <ElTooltip v-if="canShowManualInvite" content="评价邀请" placement="top">
+              <span class="canned-tip">
+                <button
+                  type="button"
+                  class="composer-icon"
+                  aria-label="评价邀请"
+                  :disabled="!canManualInvite"
+                  @click="sendManualInvite"
+                >
+                  <QIcon name="star-smile" :size="16" />
+                </button>
+              </span>
+            </ElTooltip>
+            <button type="button" class="send-btn" :disabled="!input.trim() || !canSend" aria-label="发送" @click="send"><QiSendRight :size="16" /></button>
           </div>
           <div v-if="emojiOpen" class="emoji-panel">
             <button v-for="emoji in EMOJIS" :key="emoji" type="button" @click="addEmoji(emoji)">{{ emoji }}</button>
@@ -1699,10 +1799,10 @@ a.attachment-name { text-decoration: underline; }
 .composer-input::placeholder { color: var(--ink-3); }
 .composer-input:disabled { cursor: not-allowed; }
 .composer-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 10px; }
-.composer-icon { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; color: var(--ink-2); cursor: pointer; background: transparent; border: 0; border-radius: 8px; transition: color 0.15s ease, background-color 0.15s ease; }
+.composer-icon { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--ink-2); cursor: pointer; background: transparent; border: 0; border-radius: 8px; transition: color 0.15s ease, background-color 0.15s ease; }
 .composer-icon:hover:not(:disabled), .composer-icon.active { color: var(--ink); background: var(--surface-muted); }
 .composer-icon:disabled { color: var(--ink-3); cursor: not-allowed; opacity: 0.5; }
-.send-btn { display: grid; place-items: center; width: 32px; height: 32px; margin-left: 2px; padding: 0; color: #fff; cursor: pointer; background: var(--ink); border: 0; border-radius: 10px; transition: opacity 0.15s ease; }
+.send-btn { display: grid; place-items: center; width: 32px; height: 32px; margin-left: 2px; padding: 0; color: #fff; cursor: pointer; background: var(--ink); border: 0; border-radius: 8px; transition: opacity 0.15s ease; }
 .send-btn:disabled { cursor: not-allowed; opacity: 0.28; }
 .composer-note { display: block; margin-top: 8px; color: var(--ink-3); font-size: 11px; }
 .emoji-panel { position: absolute; bottom: 50px; left: 10px; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px; width: 272px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgb(19 19 23 / 8%); }
