@@ -37,7 +37,7 @@ const router = useRouter();
 const keyword = ref('');
 const channelType = ref<ChannelType | ''>('');
 /** 渠道筛选顺序按 PRD 列举：网站小部件 → 聊天页面 → Telegram → Messenger（「全部渠道」在最前） */
-const filterChannelTypes: ChannelType[] = ['web-widget', 'chat-page', 'telegram', 'messenger'];
+const filterChannelTypes: ChannelType[] = ['web-widget', 'chat-page', 'telegram', 'line', 'messenger'];
 const teamIds = ref<string[]>(access.visibleTeams.map((item) => item.id));
 const dateRange = ref<[string, string] | null>(null);
 const page = ref(1);

@@ -32,6 +32,7 @@ const glyphStyle = computed<Record<string, string>>(() => {
     :style="glyphStyle"
   >
     <QIcon v-if="type === 'web-widget'" name="earth" :size="iconSize" />
+    <QIcon v-else-if="type === 'line'" name="brand-line" :size="iconSize" />
     <QIcon v-else-if="type === 'messenger'" name="brand-messenger" :size="iconSize" />
     <svg v-else-if="type === 'telegram'" class="telegram-brand-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M21.8 4.1 18.5 20c-.2 1.1-.9 1.4-1.8.9l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1L18 6.5c.4-.4-.1-.6-.6-.2L6 13.4l-4.9-1.5c-1.1-.3-1.1-1.1.2-1.6L20.5 3c.9-.3 1.6.2 1.3 1.1Z" />

@@ -59,7 +59,10 @@ export function useCustomerDetail() {
   function summaryOf(session: DemoSession) {
     const message = store.lastMessage(session);
     if (!message) return '';
+    if (message.recalled) return '客户撤回了一条消息';
     if (message.kind === 'image') return `[图片]${message.content ? ` ${message.content}` : ''}`;
+    if (message.kind === 'audio') return '[语音]';
+    if (message.kind === 'location') return `[位置] ${message.location?.title || ''}`.trim();
     if (message.kind === 'attachment') return `[附件] ${message.attachment?.name || message.content || ''}`.trim();
     if (message.kind === 'emoji') return `[表情]${message.content ? ` ${message.content}` : ''}`;
     return message.content;

@@ -18,7 +18,7 @@ interface ChatInfoRow {
   avatar?: { style: { backgroundColor: string; color: string }; text: string };
   break: boolean;
   /** 渠道类型图标放在值前（同一行仅一处图标） */
-  channelIcon?: 'brand-messenger' | 'chat' | 'earth' | 'send';
+  channelIcon?: 'brand-line' | 'brand-messenger' | 'chat' | 'earth' | 'send';
   copy: boolean;
   icon?: Component;
   label: string;
@@ -32,14 +32,15 @@ const props = defineProps<{
 
 const hook = useCustomerDetail();
 
-/* Telegram 与 Messenger 均为即时通讯渠道，没有页面访问来源 */
-const showStartUrl = computed(() => !['telegram', 'messenger'].includes(hook.channelTypeOf(props.session)));
+/* Telegram、Messenger 与 LINE 均为即时通讯渠道，没有页面访问来源 */
+const showStartUrl = computed(() => !['telegram', 'messenger', 'line'].includes(hook.channelTypeOf(props.session)));
 
-/** 渠道类型图标：网站小部件 / 聊天页面 / Telegram / Messenger，与访问信息值前图标同一尺寸与颜色 */
+/** 渠道类型图标：网站小部件 / 聊天页面 / Telegram / Messenger / LINE，与访问信息值前图标同一尺寸与颜色 */
 const channelIcon = computed<ChatInfoRow['channelIcon']>(() => {
   const type = hook.channelTypeOf(props.session);
   if (type === 'telegram') return 'send';
   if (type === 'messenger') return 'brand-messenger';
+  if (type === 'line') return 'brand-line';
   if (type === 'chat-page') return 'chat';
   return 'earth';
 });

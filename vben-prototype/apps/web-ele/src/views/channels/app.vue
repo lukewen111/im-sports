@@ -23,6 +23,7 @@ import { formatChatTime } from '#/utils/chat-time';
 import { CHANNEL_DEMO_SEEDED_KEY, channelDemoChannels, channelDemoIds } from './channel-demo-data';
 import ChannelGlyph from './ChannelGlyph.vue';
 import ChannelOptionSelect from './ChannelOptionSelect.vue';
+import LineChannelPage from './LineChannelPage.vue';
 import MessengerChannelPage from './MessengerChannelPage.vue';
 import TeamAvatar from './TeamAvatar.vue';
 import WidgetGlyph from './WidgetGlyph.vue';
@@ -35,6 +36,7 @@ interface PreviewMessage { content: string; fileUrl?: string; id: string; kind?:
 const store = useChannelStore();
 const service = useDemoServiceStore();
 const route = useRoute();
+const linePageRef = ref<{ openCreate: () => void }>();
 /* 授权页回跳会带 ?type=messenger，直接落到对应渠道列表 */
 const requestedType = route.query.type;
 const activeType = ref<Filter>(typeof requestedType === 'string' && channelTypes.includes(requestedType as ChannelType) ? requestedType as ChannelType : 'all');
@@ -156,7 +158,13 @@ watch(() => route.query.type, (value) => {
 function count(type: ChannelType) { return store.channels.filter((item) => item.type === type).length; }
 function cardCount(type: ChannelType) { return type === 'messenger' ? messengerConnectedCount(store.channels) : count(type); }
 function openTypeCard(type: ChannelType) {
-  if (type === 'messenger' || count(type)) { setType(type); return; }
+  if (type === 'messenger') { setType(type); return; }
+  if (type === 'line') {
+    setType(type);
+    if (!count(type)) void nextTick(() => linePageRef.value?.openCreate());
+    return;
+  }
+  if (count(type)) { setType(type); return; }
   openCreate(type);
 }
 function cardDisabled(type: ChannelType) { return type === 'messenger' ? false : !count(type) && !permissions.value.create; }
@@ -452,6 +460,8 @@ watch(pageSize, () => { page.value = 1; });
             </aside>
           </div>
         </template>
+
+        <LineChannelPage v-else-if="activeType === 'line'" ref="linePageRef" :permissions="permissions" />
 
         <MessengerChannelPage v-else-if="activeType === 'messenger'" :permissions="permissions" />
 

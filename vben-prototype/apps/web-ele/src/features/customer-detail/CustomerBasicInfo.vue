@@ -152,6 +152,28 @@ function copyId() {
         </div>
         <p v-if="editing === field.key && error" class="field-error">{{ error }}</p>
       </div>
+      <div v-if="customer.lineUserId" class="field-item">
+        <div class="field-row is-readonly">
+          <IconSlot>
+            <component :is="icons.key" :size="14" class="field-icon" />
+          </IconSlot>
+          <span class="field-label">LINE User ID</span>
+          <div class="field-value-wrap">
+            <span class="field-value line-id">{{ customer.lineUserId }}</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="customer.language" class="field-item">
+        <div class="field-row is-readonly">
+          <IconSlot>
+            <component :is="icons.browser" :size="14" class="field-icon" />
+          </IconSlot>
+          <span class="field-label">语言</span>
+          <div class="field-value-wrap">
+            <span class="field-value">{{ customer.language }}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -293,6 +315,11 @@ function copyId() {
 }
 .field-value.is-empty {
   color: #8c8c8e;
+}
+.field-value.line-id {
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: 11px;
+  color: #6b6b72;
 }
 .edit-icon {
   flex: 0 0 auto;

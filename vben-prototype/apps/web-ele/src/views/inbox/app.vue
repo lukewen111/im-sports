@@ -453,8 +453,11 @@ function messageSummary(session: DemoSession) {
   // PRD：摘要只取最后一条成功的业务消息，系统事件与失败消息不进入摘要
   const message = store.lastMessage(session);
   if (!message) return '暂无消息';
+  if (message.recalled) return '客户撤回了一条消息';
   if (message.kind === 'video') return message.attachment?.summary || message.content || '[视频]';
   if (message.kind === 'image') return '[图片]';
+  if (message.kind === 'audio') return '[语音]';
+  if (message.kind === 'location') return `[位置] ${message.location?.title || ''}`.trim();
   if (message.kind === 'attachment') return `[附件] ${message.attachment?.name || ''}`.trim();
   if (message.kind === 'emoji') return message.content || '[表情]';
   return message.content || '暂无消息';
@@ -792,6 +795,7 @@ function translationText(message: DemoMessage) {
 // 可翻译入口：仅客户发送的文本消息（PRD 补充条款：成员己方与 AI 消息不提供手动翻译入口）
 function canTranslate(message: DemoMessage) {
   if (message.role !== 'customer') return false;
+  if (message.recalled) return false;
   if (message.kind !== 'text' || store.isSystemEvent(message)) return false;
   if (!message.content.trim() || isPureEmoji(message.content)) return false;
   if (message.translations?.[workLanguage.value]) return true;
@@ -931,7 +935,8 @@ function openPreview(message: DemoMessage) {
   const url = message.attachment?.url;
   if (!url || !isMedia(message) || mediaFailed(message)) return;
   previewScale.value = 1;
-  previewMedia.value = { kind: message.attachment?.kind || (message.kind === 'video' ? 'video' : 'image'), name: message.attachment?.name, url };
+  const kind = message.attachment?.kind === 'video' || message.kind === 'video' ? 'video' : 'image';
+  previewMedia.value = { kind, name: message.attachment?.name, url };
 }
 function closePreview() {
   previewMedia.value = null;
@@ -1140,7 +1145,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           >
             <span class="conv-avatar-wrap">
               <i class="conv-avatar" :style="avatarStyle(identityOfCustomer(session.customerId))"><img v-if="identityOfCustomer(session.customerId).avatarUrl" :src="identityOfCustomer(session.customerId).avatarUrl" alt="" /><template v-else>{{ identityOfCustomer(session.customerId).initial }}</template></i>
-              <span v-if="store.sessionChannelType(session)" class="conv-channel-badge"><ChannelBrandIcon :size="14" :type="typeOf(session)" /></span>
+              <span v-if="store.sessionChannelType(session)" class="conv-channel-badge" :class="{ 'is-line': typeOf(session) === 'line' }"><ChannelBrandIcon :size="14" :type="typeOf(session)" /></span>
             </span>
             <span class="conv-body">
               <span class="conv-top">
@@ -1247,7 +1252,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
               <span class="msg-sender">{{ senderLabel(message) }}</span>
               <div class="bubble-shell">
                 <div :class="['bubble', bubbleClass(message), { 'has-media': isMedia(message), 'is-sticker': message.kind === 'sticker' }]">
-                  <button v-if="message.kind === 'image'" type="button" class="media-card is-image" :aria-label="`查看图片 ${message.attachment?.name || ''}`" :disabled="mediaFailed(message)" @click="openPreview(message)">
+                  <p v-if="message.recalled" class="bubble-recalled">客户撤回了一条消息</p>
+                  <button v-else-if="message.kind === 'image'" type="button" class="media-card is-image" :aria-label="`查看图片 ${message.attachment?.name || ''}`" :disabled="mediaFailed(message)" @click="openPreview(message)">
                     <img v-if="mediaUrl(message) && !mediaFailed(message)" :src="mediaUrl(message)" :alt="message.attachment?.name || '图片'" @error="markMediaFailed(message)" />
                     <span v-else-if="mediaFailed(message)" class="media-failed">媒体加载失败。</span>
                     <span v-else class="media-fallback">图片 · {{ message.attachment?.name || '未命名' }}</span>
@@ -1266,6 +1272,20 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
                       <a v-if="message.attachment?.url" :href="message.attachment.url" :download="message.attachment.name" class="attachment-name">{{ message.attachment.name }}</a>
                       <b v-else class="attachment-name">{{ message.attachment?.name || '未命名附件' }}</b>
                       <small>{{ formatFileSize(message.attachment?.size) }}</small>
+                    </div>
+                  </div>
+                  <div v-else-if="message.kind === 'audio'" class="audio-card">
+                    <audio v-if="message.attachment?.url" :src="message.attachment.url" controls preload="metadata"></audio>
+                    <span v-else class="audio-fallback">语音 · 暂时无法播放</span>
+                    <small>{{ formatDuration(message.attachment?.durationSec) }}<template v-if="message.attachment?.size"> · {{ formatFileSize(message.attachment?.size) }}</template></small>
+                  </div>
+                  <div v-else-if="message.kind === 'location'" class="location-card">
+                    <span class="location-pin" aria-hidden="true"></span>
+                    <div class="location-body">
+                      <strong>{{ message.location?.title || '地理位置' }}</strong>
+                      <span>{{ message.location?.address || '地址暂无' }}</span>
+                      <small v-if="message.location">{{ message.location.latitude.toFixed(5) }}, {{ message.location.longitude.toFixed(5) }}</small>
+                      <a v-if="message.location" :href="`https://www.google.com/maps?q=${message.location.latitude},${message.location.longitude}`" target="_blank" rel="noreferrer">查看地图</a>
                     </div>
                   </div>
                   <div v-else-if="message.kind === 'sticker'" class="bubble-sticker" :aria-label="`贴纸 ${message.content || ''}`">{{ message.content || '👍' }}</div>
@@ -1615,6 +1635,9 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .conv-channel-badge { position: absolute; right: -7px; bottom: -7px; z-index: 2; display: grid; width: 18px; height: 18px; place-items: center; overflow: hidden; background: #fff; border: 1px solid #ececed; border-radius: 50%; }
 /* 聊天相关位置统一使用品牌彩色图标，角标内直接给 14px，避免缩放后被圆环裁掉 */
 .conv-channel-badge :deep(.channel-brand-icon) { width: 14px; height: 14px; }
+/* 仅 LINE 角标：去掉白底/边框，图标铺满圆形 */
+.conv-channel-badge.is-line { padding: 0; background: transparent; border: 0; }
+.conv-channel-badge.is-line :deep(.channel-brand-icon) { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 .conv-avatar img, .head-avatar img, .msg-avatar img, .summary-avatar img, .client-preview header i img, .client-msg i img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 .conv-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .conv-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
@@ -1738,6 +1761,21 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .bubble-text { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble-sticker { display: grid; width: 96px; height: 96px; place-items: center; font-size: 52px; line-height: 1; }
 .bubble-unsupported { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.55; }
+.bubble-recalled { margin: 0; color: var(--ink-3); font-size: 12px; font-style: italic; line-height: 1.55; }
+.audio-card { display: grid; gap: 6px; min-width: 220px; max-width: 280px; }
+.audio-card audio { width: 100%; height: 34px; }
+.audio-card small { color: var(--ink-3); font-size: 10px; line-height: 1.4; }
+.audio-fallback { color: var(--ink-3); font-size: 12px; }
+.location-card { display: flex; gap: 10px; align-items: flex-start; min-width: 220px; max-width: 280px; }
+.location-pin { position: relative; flex: 0 0 auto; width: 34px; height: 34px; background: #e8f6ec; border-radius: 10px; }
+.location-pin::before { position: absolute; top: 9px; left: 50%; width: 10px; height: 10px; content: ''; background: #06c755; border-radius: 50% 50% 50% 0; transform: translateX(-50%) rotate(-45deg); }
+.location-pin::after { position: absolute; top: 13px; left: 50%; width: 4px; height: 4px; content: ''; background: #fff; border-radius: 50%; transform: translateX(-50%); }
+.location-body { display: grid; gap: 2px; min-width: 0; }
+.location-body strong { font-size: 13px; line-height: 1.4; }
+.location-body span { color: var(--ink-3); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.location-body small { color: var(--ink-4); font-size: 10px; line-height: 1.4; }
+.location-body a { color: #003fa4; font-size: 11px; line-height: 1.5; text-decoration: none; }
+.location-body a:hover { text-decoration: underline; }
 /* 双语：同一个气泡内原文在上、浅色分隔线、译文在下 */
 .bubble-bilingual { display: grid; gap: 8px; }
 .bubble-line { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }

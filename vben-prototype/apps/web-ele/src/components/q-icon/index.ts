@@ -60,6 +60,7 @@ import shield from '../../assets/qingicon/shield.svg?raw';
 import starSmile from '../../assets/qingicon/star-smile.svg?raw';
 import team from '../../assets/qingicon/team.svg?raw';
 import trash from '../../assets/qingicon/trash.svg?raw';
+import line from '../../assets/qingicon/brands/line.svg?raw';
 import messenger from '../../assets/qingicon/brands/messenger.svg?raw';
 import translate from '../../assets/qingicon/translate.svg?raw';
 import user from '../../assets/qingicon/user.svg?raw';
@@ -78,6 +79,7 @@ export const iconMap: Record<string, string> = {
   'brand-firefox': brandFirefox,
   'brand-safari': brandSafari,
   'brand-windows': brandWindows,
+  'brand-line': line,
   'brand-messenger': messenger,
   'browser': browser,
   'channel': channel,

@@ -239,6 +239,9 @@ const mulberry32 = (seed: number) => () => {
 const iso = (value: number) => new Date(value).toISOString();
 
 const CHANNEL_SEEDS = [
+  { channelId: 'channel-line-official', teamId: '100001' },
+  { channelId: 'channel-line-sea', teamId: '100002' },
+  { channelId: 'channel-line-jp', teamId: '100003' },
   { channelId: 'channel-web-widget-main', teamId: '100001' },
   { channelId: 'channel-chat-page-support', teamId: '100001' },
   { channelId: 'channel-telegram-payment', teamId: '100002' },

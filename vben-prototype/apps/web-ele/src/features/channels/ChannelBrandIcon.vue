@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import type { ChannelType } from './channel-data';
 
+import lineLogo from '../../assets/qingicon/brands/line.svg?url';
+
 /**
  * 渠道品牌彩色图标：Messenger / Telegram 使用官方品牌色，网站小部件与聊天页面使用产品自有彩色图形。
  * 尺寸通过 --channel-icon-size 传入，外层容器仍可用 `.channel-glyph svg` 规则统一收敛。
@@ -31,6 +33,13 @@ withDefaults(defineProps<{ size?: number; type: ChannelType }>(), { size: 16 });
     <circle cx="12" cy="11.1" r="1.15" fill="#7C5CFC" />
     <circle cx="15.5" cy="11.1" r="1.15" fill="#7C5CFC" />
   </svg>
+  <img
+    v-else-if="type === 'line'"
+    class="channel-brand-icon"
+    :style="{ '--channel-icon-size': `${size}px` }"
+    :src="lineLogo"
+    alt=""
+  />
   <svg
     v-else-if="type === 'telegram'"
     class="channel-brand-icon"

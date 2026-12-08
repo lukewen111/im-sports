@@ -7,6 +7,7 @@ import { defineStore } from 'pinia';
 import { DEFAULT_TEAM_ID, normalizeTeamId } from '../team/team-constants';
 import { useTeamStore } from '../team/team-store';
 import { loadChannels, persistChannels } from './channel-data';
+import { evaluateLineDetection, lineChannelIdTaken, lineStatusOf, nextLineStatus } from './line-data';
 
 interface DeletedChannelSnapshot { deletedAt: string; id: string; name: string; teamId?: string; type: Channel['type'] }
 
@@ -55,6 +56,21 @@ export const useChannelStore = defineStore('im-support-channels', () => {
     if (channels.value.some((item) => item.type === 'telegram' && item.id !== exceptId && (item.telegramBotId || item.botToken?.split(':')[0]) === botId)) return { error: '该TG Bot已被其他渠道绑定' };
     return { botId };
   };
+  /** 检测 LINE 连接：按原型规则模拟，更新连接状态但不代表实时连接 */
+  const detectLine = (id: string) => {
+    const channel = channels.value.find((item) => item.id === id);
+    if (!channel || channel.type !== 'line') return { kind: 'fail' as const, reason: '渠道不存在' };
+    const outcome = evaluateLineDetection(channel.lineChannelSecret);
+    const current = lineStatusOf(channel);
+    channel.lineConnectionStatus = nextLineStatus(current, outcome.kind);
+    channel.updatedAt = new Date().toISOString();
+    if (outcome.kind !== 'timeout') {
+      channel.lineDetectedAt = channel.updatedAt;
+      channel.lineDetectReason = outcome.kind === 'success' ? '' : outcome.reason;
+    }
+    return { ...outcome, status: channel.lineConnectionStatus };
+  };
+  const lineDuplicate = (channelId: string, exceptId?: string) => lineChannelIdTaken(channelId, channels.value, exceptId);
   const deleteTeamBindings = (teamId: string) => {
     const affected = channels.value.filter((item) => item.teamId === teamId);
     const chatPageIds = new Set(affected.filter((item) => item.type === 'chat-page').map((item) => item.id));
@@ -89,5 +105,5 @@ export const useChannelStore = defineStore('im-support-channels', () => {
     localStorage.setItem(TEAM_MIGRATIONS_KEY, JSON.stringify([...audit, ...history]));
     return { endedChatPages: chatPageIds.size, migratedChannels: migratedChannelIds.size, updatedConversations: audit.length };
   };
-  return { channels, deleteTeamBindings, deletedChannelSnapshots, findTeam, hasChatPage, remove, resolveTeam, save, toggle, validTeams, verifyTelegram };
+  return { channels, deleteTeamBindings, deletedChannelSnapshots, detectLine, findTeam, hasChatPage, lineDuplicate, remove, resolveTeam, save, toggle, validTeams, verifyTelegram };
 });

@@ -448,7 +448,7 @@ async function deleteTeam(team: TeamRecord) {
   const check = store.canRemoveTeam(team.id);
   if (check.error) return ElMessage.error(check.error);
   try {
-    await ElMessageBox.confirm('删除后，网站小部件和 TG 渠道将改绑通用团队；聊天页面渠道将被删除并停止服务，其未结束会话将自动结束；相关历史记录保留。', `确认删除「${team.name}」团队？`, { cancelButtonText: '取消', confirmButtonText: '确认删除', type: 'warning' });
+    await ElMessageBox.confirm('删除后，网站小部件、TG 和 LINE 渠道将改绑通用团队；聊天页面渠道将被删除并停止服务，其未结束会话将自动结束；相关历史记录保留。', `确认删除「${team.name}」团队？`, { cancelButtonText: '取消', confirmButtonText: '确认删除', type: 'warning' });
     const migration = channels.deleteTeamBindings(team.id);
     const result = store.removeTeam(team.id);
     if (result.error) return ElMessage.error(result.error);

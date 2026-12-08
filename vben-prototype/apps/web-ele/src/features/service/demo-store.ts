@@ -12,12 +12,13 @@ import {
 import { DEFAULT_TEAM_ID } from '../team/team-constants';
 import { useTeamStore } from '../team/team-store';
 import { presetTranslations, seedCustomers, seedSessions } from './demo-seed';
+import { LINE_SERVICE_SEED_KEY, lineSeedCustomers, lineSeedSessions } from './line-conversation-seed';
 import { normalizeInterfaceLocale } from './interface-locale';
 import { corpusTranslation } from './translation-corpus';
 
 export type SessionStatus = 'active' | 'ended' | 'pending';
 export type MessageRole = 'agent' | 'ai' | 'customer' | 'system';
-export type MessageKind = 'attachment' | 'emoji' | 'image' | 'sticker' | 'system' | 'text' | 'unsupported' | 'video';
+export type MessageKind = 'attachment' | 'audio' | 'emoji' | 'image' | 'location' | 'sticker' | 'system' | 'text' | 'unsupported' | 'video';
 export type MessageStatus = 'failed' | 'sending' | 'sent';
 export type SystemEventType = 'assigned' | 'ended' | 'native' | 'pending' | 'session-start';
 
@@ -31,8 +32,8 @@ export interface DemoTranslation {
 }
 
 export interface DemoAttachment {
-  /** 媒体类型：图片或视频 */
-  kind?: 'image' | 'video';
+  /** 媒体类型：图片、视频或音频 */
+  kind?: 'audio' | 'image' | 'video';
   /** 视频封面，仅视频消息使用 */
   coverUrl?: string;
   /** 视频时长（秒），仅视频消息使用 */
@@ -47,6 +48,13 @@ export interface DemoAttachment {
   width?: number;
 }
 
+export interface DemoLocation {
+  address: string;
+  latitude: number;
+  longitude: number;
+  title: string;
+}
+
 export interface DemoMessage {
   attachment?: DemoAttachment;
   content: string;
@@ -54,7 +62,10 @@ export interface DemoMessage {
   eventType?: SystemEventType;
   id: string;
   kind?: MessageKind;
+  location?: DemoLocation;
   originalLanguage?: string;
+  /** 客户撤回后仅保留占位，不保留原内容 */
+  recalled?: boolean;
   role: MessageRole;
   senderId?: string;
   senderName?: string;
@@ -83,8 +94,10 @@ export interface DemoCustomer {
   email: string;
   firstVisitAt?: string;
   id: string;
+  language?: string;
   lastActive: string;
   lastVisitAt?: string;
+  lineUserId?: string;
   name: string;
   phone: string;
   region?: string;
@@ -273,6 +286,19 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   const saved = loadState();
   const customers = ref<DemoCustomer[]>(applyPresence(Array.isArray(saved.customers) && saved.customers.length > 0 ? saved.customers : clone(seedCustomers)));
   const sessions = ref<DemoSession[]>(Array.isArray(saved.sessions) && saved.sessions.length > 0 ? saved.sessions : seedSessions());
+  // LINE 会话单独补齐，避免升级服务端种子 key 清空已有演示数据
+  const lineSessions = lineSeedSessions();
+  if (!lineSessions.every((session) => sessions.value.some((item) => item.id === session.id))) {
+    const customerIds = new Set(customers.value.map((customer) => customer.id));
+    lineSeedCustomers.forEach((customer) => {
+      if (!customerIds.has(customer.id)) customers.value.push(clone(customer));
+    });
+    const sessionIds = new Set(sessions.value.map((session) => session.id));
+    lineSessions.forEach((session) => {
+      if (!sessionIds.has(session.id)) sessions.value.push(clone(session));
+    });
+    localStorage.setItem(LINE_SERVICE_SEED_KEY, '1');
+  }
   // 默认值打底再合并已存配置，保证后续新增字段对历史数据也有默认值
   const reception = ref<ReceptionSettings>({
     alertBlueMinutes: 5, alertOrangeMinutes: 15, alertRedMinutes: 20, alertYellowMinutes: 10,

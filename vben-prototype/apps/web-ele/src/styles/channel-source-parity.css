@@ -247,6 +247,8 @@
 .channels-page .channel-type-card > button.ui-btn-outline:disabled { color: var(--ui-accent); cursor: not-allowed; opacity: 0.45; }
 
 .channels-page .channel-type-card .channel-glyph { width: 36px; height: 36px; border-radius: 10px; }
+/* 仅缩放卡片内的 LINE 图标，使其视觉大小与其他渠道图标一致 */
+.channels-page .channel-type-card .channel-glyph.is-line svg { width: 18px; height: 18px; }
 
 .channels-page .channel-list-content { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: 16px 20px 0; }
 
@@ -317,6 +319,13 @@
 
 .channels-page .channel-name-cell .channel-glyph { width: 32px; height: 32px; border-radius: 10px; }
 .channels-page .channel-name-cell .channel-glyph svg { width: 18px; height: 18px; }
+
+/* 渠道名称列：强制单行，超出用省略号，避免长名称换行撑高行 */
+.channels-page .channel-name-column .cell { overflow: hidden; }
+.channels-page .channel-name-column .channel-name-cell { min-width: 0; }
+.channels-page .channel-name-column .channel-name-cell > span:last-child { flex: 1; min-width: 0; overflow: hidden; }
+.channels-page .channel-name-column .channel-title-button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channels-page .channel-name-column .channel-title-button strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .channels-page .channel-title-button {
   padding: 0;
