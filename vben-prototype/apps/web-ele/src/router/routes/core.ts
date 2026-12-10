@@ -221,7 +221,7 @@ const coreRoutes: RouteRecordRaw[] = [
         redirect: '/settings/reception/auto-message',
         meta: { hideInMenu: true, hideInTab: true, title: '聊天与接待' },
       },
-      { name: 'Personal', path: 'personal', component: () => import('#/views/personal/profile.vue'), meta: { hideInMenu: true, icon: qicon('user'), title: '个人资料' } },
+      { name: 'Personal', path: 'personal', component: () => import('#/views/personal/profile.vue'), meta: { hideInMenu: true, icon: qicon('user'), title: '个人设置' } },
     ],
   },
   {

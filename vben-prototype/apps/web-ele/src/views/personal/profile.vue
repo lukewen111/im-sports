@@ -1,62 +1,157 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
+import { useDemoServiceStore } from '#/features/service/demo-store';
+import { interfaceMessageLocale } from '#/features/service/interface-locale';
+import { usePrototypeAccess } from '#/features/team/access-store';
 
 import NotificationPanel from '../settings/notification/app.vue';
 import ChatToolsPanel from '../settings/tools/app.vue';
+import AccountPanel from './account.vue';
 
-type SectionKey = 'notification' | 'tools';
+type SectionKey = 'account' | 'notification' | 'tools';
+type SupportedLocale = 'en-US' | 'zh-CN';
 
-const activeSection = ref<SectionKey>('notification');
+const COPY = {
+  'zh-CN': {
+    pageTitle: '个人设置',
+    navLabel: '个人设置导航',
+    account: '账户信息',
+    back: '返回',
+  },
+  'en-US': {
+    pageTitle: 'Personal settings',
+    navLabel: 'Personal settings navigation',
+    account: 'Account information',
+    back: 'Back',
+  },
+} as const;
 
-const sections = [
+const access = usePrototypeAccess();
+const store = useDemoServiceStore();
+const router = useRouter();
+
+const locale = computed<SupportedLocale>(() => interfaceMessageLocale(access.current ? store.settingsFor(access.current.id).locale : 'zh-CN'));
+const t = computed(() => COPY[locale.value] || COPY['zh-CN']);
+
+const activeSection = ref<SectionKey>('account');
+
+const sections = computed(() => [
+  { icon: 'user', key: 'account' as const, label: t.value.account },
   { icon: 'bell', key: 'notification' as const, label: '消息通知' },
   { icon: 'message-circle-text', key: 'tools' as const, label: '聊天工具' },
-];
+]);
 
-const pageTitle = computed(() => sections.find((item) => item.key === activeSection.value)?.label || '个人资料');
+function goBack() {
+  if (window.history.state?.back) router.back();
+  else void router.push(access.home || '/inbox');
+}
 </script>
 
 <template>
   <div class="profile-layout">
-    <aside class="profile-nav" aria-label="个人资料导航">
-      <h1>个人资料</h1>
-      <button
-        v-for="item in sections"
-        :key="item.key"
-        type="button"
-        class="nav-item"
-        :class="{ 'is-active': activeSection === item.key }"
-        :aria-current="activeSection === item.key ? 'page' : undefined"
-        @click="activeSection = item.key"
-      >
-        <QIcon :name="item.icon" :size="14" />
-        <span>{{ item.label }}</span>
-      </button>
-    </aside>
-
-    <main class="profile-main">
-      <header class="title-bar">
-        <h2>{{ pageTitle }}</h2>
+    <section class="profile-card">
+      <header class="profile-header">
+        <button type="button" class="back-button" :aria-label="t.back" @click="goBack">
+          <QIcon name="arrow-left" :size="20" />
+        </button>
+        <h1>{{ t.pageTitle }}</h1>
       </header>
-      <section class="profile-content">
-        <NotificationPanel v-if="activeSection === 'notification'" />
-        <ChatToolsPanel v-else />
-      </section>
-    </main>
+
+      <div class="profile-body">
+        <aside class="profile-nav" :aria-label="t.navLabel">
+          <button
+            v-for="item in sections"
+            :key="item.key"
+            type="button"
+            class="nav-item"
+            :class="{ 'is-active': activeSection === item.key }"
+            :aria-current="activeSection === item.key ? 'page' : undefined"
+            @click="activeSection = item.key"
+          >
+            <QIcon :name="item.icon" :size="14" />
+            <span>{{ item.label }}</span>
+          </button>
+        </aside>
+
+        <main class="profile-main">
+          <section class="profile-content">
+            <AccountPanel v-if="activeSection === 'account'" />
+            <NotificationPanel v-else-if="activeSection === 'notification'" />
+            <ChatToolsPanel v-else />
+          </section>
+        </main>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .profile-layout {
   display: flex;
+  box-sizing: border-box;
   height: calc(100vh - var(--ui-header-height, 48px));
+  min-height: 0;
   align-items: stretch;
   overflow: hidden;
   color: var(--ui-ink);
-  background: #fff;
+  background: var(--ui-canvas);
   font-size: 14px;
+}
+
+.profile-card {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  margin: 12px;
+  overflow: hidden;
+  background: #fff;
+  border-radius: var(--ui-radius-card);
+}
+
+.profile-header {
+  display: flex;
+  height: 52px;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.profile-header h1 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.back-button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  place-items: center;
+}
+
+.back-button:hover {
+  background: var(--ui-surface-control);
+}
+
+.profile-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: stretch;
 }
 
 .profile-nav {
@@ -64,19 +159,9 @@ const pageTitle = computed(() => sections.find((item) => item.key === activeSect
   width: 200px;
   flex: none;
   padding: 12px;
+  overflow-y: auto;
   background: transparent;
-}
-
-.profile-nav h1 {
-  display: flex;
-  min-height: 52px;
-  align-items: center;
-  margin: 0 0 8px;
-  padding: 0 10px;
-  color: var(--ui-ink);
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 24px;
+  border-right: 1px solid var(--ui-line);
 }
 
 .nav-item {
@@ -115,27 +200,8 @@ const pageTitle = computed(() => sections.find((item) => item.key === activeSect
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  margin: 12px;
   overflow: hidden;
   background: #fff;
-  border-radius: 16px;
-}
-
-.title-bar {
-  display: flex;
-  height: 48px;
-  flex: none;
-  align-items: center;
-  padding: 0 16px;
-  border-bottom: 1px solid #ececed;
-}
-
-.title-bar h2 {
-  margin: 0;
-  color: #131317;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
 }
 
 .profile-content {
@@ -144,33 +210,32 @@ const pageTitle = computed(() => sections.find((item) => item.key === activeSect
   max-width: 1100px;
   min-height: 0;
   flex: 1;
-  padding: 12px 16px 24px;
+  padding: 16px 24px 24px;
   overflow-y: auto;
 }
 
 @media (max-width: 720px) {
-  .profile-layout {
+  .profile-card {
+    margin: 8px;
+  }
+
+  .profile-body {
     flex-direction: column;
   }
 
   .profile-nav {
     display: flex;
     width: 100%;
-    align-items: center;
     gap: 4px;
-  }
-
-  .profile-nav h1 {
-    min-height: 40px;
-    margin: 0 auto 0 0;
+    align-items: center;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--ui-line);
   }
 
   .nav-item {
     width: auto;
-  }
-
-  .profile-main {
-    margin-top: 0;
+    flex: none;
   }
 }
 </style>

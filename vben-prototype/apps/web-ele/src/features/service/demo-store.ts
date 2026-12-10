@@ -183,11 +183,16 @@ export interface MemberTranslationSettings {
   workLanguage: string;
 }
 
+/** 演示环境预设登录密码，仅用于前端 Mock 校验，不连接真实登录服务。 */
+export const DEMO_LOGIN_PASSWORD = 'ChatScale2026';
+
 export interface PersonalSettings {
   accepting: boolean;
   avatar?: string;
   locale: InterfaceLocale;
   nickname: string;
+  /** 仅演示环境使用，保存当前账号的 Mock 登录密码。 */
+  password?: string;
   timezone: string;
 }
 
@@ -349,6 +354,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     timezone: team.memberById(memberId)?.timezone || 'UTC+08:00',
     ...personal.value[memberId],
     locale: normalizeInterfaceLocale(personal.value[memberId]?.locale),
+    password: personal.value[memberId]?.password || DEMO_LOGIN_PASSWORD,
   });
 
   const visitSummary = (customerId: string) => {
