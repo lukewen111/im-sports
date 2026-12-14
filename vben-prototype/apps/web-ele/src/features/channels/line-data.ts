@@ -23,10 +23,6 @@ export function lineStatusOf(channel: Channel): LineConnectionStatus {
   return channel.lineConnectionStatus || 'pending';
 }
 
-export function buildLineWebhookUrl(channelId: string) {
-  return `https://api.chatscale-demo.com/webhook/line/${channelId}`;
-}
-
 export function maskLineSecret(secret?: string) {
   return secret ? '••••••••••••' : '';
 }

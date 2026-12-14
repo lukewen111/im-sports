@@ -745,11 +745,19 @@
 
 .channel-option-select-menu.is-team-menu {
   position: fixed;
+  max-height: none;
+  padding: 0;
   overflow: visible;
-  padding: 8px 0;
   border-color: var(--ui-line-strong);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 6%);
+}
+
+/* 滚动与内边距放在内层，外层保持 overflow: visible 让小箭头不被裁掉 */
+.channel-option-select-menu.is-team-menu .channel-option-select-list {
+  padding: 8px 0;
+  overflow-y: auto;
+  border-radius: inherit;
 }
 
 .channel-option-select-menu.is-team-menu::before {
@@ -763,6 +771,16 @@
   border-top: 1px solid var(--ui-line-strong);
   border-left: 1px solid var(--ui-line-strong);
   transform: translateX(-50%) rotate(45deg);
+}
+
+/* 向上展开时小箭头翻到弹层底部 */
+.channel-option-select-menu.is-team-menu.is-top::before {
+  top: auto;
+  bottom: -7px;
+  border-top: 0;
+  border-right: 1px solid var(--ui-line-strong);
+  border-bottom: 1px solid var(--ui-line-strong);
+  border-left: 0;
 }
 
 .channel-option-select-menu.is-team-menu button {

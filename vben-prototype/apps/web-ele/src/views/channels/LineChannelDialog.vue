@@ -14,10 +14,10 @@ import {
   ElMessageBox,
 } from 'element-plus';
 import { QiCopy } from 'qingicon-vue';
-import { countVisibleCharacters, createChannelDraft } from '#/features/channels/channel-data';
+
+import { buildLineWebhookUrl, countVisibleCharacters, createChannelDraft } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
 import {
-  buildLineWebhookUrl,
   isValidLineChannelId,
   isValidLineSecret,
   LINE_DUPLICATE_MESSAGE,
@@ -35,7 +35,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  saved: [channel: Channel];
+  'created': [channel: Channel];
+  'saved': [channel: Channel];
   'update:modelValue': [value: boolean];
 }>();
 
@@ -49,9 +50,9 @@ const baseline = ref('');
 const isEdit = computed(() => Boolean(props.channel));
 const teamOptions = computed(() => props.teams.map((team) => ({ label: team.name || '未命名', team, value: team.id })));
 const webhookUrl = computed(() => {
-  if (props.channel?.lineWebhookUrl) return props.channel.lineWebhookUrl;
-  const channelId = form.channelId.trim() || 'your-channel-id';
-  return `https://api.chatscale-demo.com/webhook/line/${channelId}`;
+  const channelId = props.channel?.lineChannelId || form.channelId.trim();
+  if (channelId) return buildLineWebhookUrl(channelId);
+  return props.channel?.lineWebhookUrl || '';
 });
 const maskedSecret = computed(() => props.channel?.lineChannelSecretMasked || maskLineSecret(props.channel?.lineChannelSecret));
 
@@ -139,6 +140,7 @@ async function submit() {
       const current = store.channels.find((item) => item.id === props.channel?.id);
       if (!current) { error.value = '渠道不存在'; return; }
       const value: Channel = { ...toRaw(current), name, teamId: form.teamId };
+      if (current.lineChannelId) value.lineWebhookUrl = buildLineWebhookUrl(current.lineChannelId);
       if (secretEditing.value) {
         const secret = form.secret.trim();
         value.lineChannelSecret = secret;
@@ -167,7 +169,7 @@ async function submit() {
       };
       const saved = store.save(value);
       emit('saved', saved);
-      ElMessage.success('LINE 渠道已创建，连接状态为待接入');
+      emit('created', saved);
     }
     emit('update:modelValue', false);
   } finally {
@@ -221,7 +223,7 @@ async function submit() {
         <small class="line-field-tip">已保存凭证默认脱敏；更新时需重新输入完整新凭证。</small>
       </ElFormItem>
 
-      <ElFormItem label="Webhook URL">
+      <ElFormItem v-if="isEdit" label="Webhook URL">
         <div class="line-webhook-row">
           <ElInput :model-value="webhookUrl" readonly />
           <button

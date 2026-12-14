@@ -25,6 +25,7 @@ import { formatChatTime } from '#/utils/chat-time';
 
 import ChannelGlyph from './ChannelGlyph.vue';
 import LineChannelDialog from './LineChannelDialog.vue';
+import LineWebhookDialog from './LineWebhookDialog.vue';
 import TeamAvatar from './TeamAvatar.vue';
 
 const props = defineProps<{
@@ -39,6 +40,8 @@ const page = ref(1);
 const pageSize = ref(20);
 const dialogVisible = ref(false);
 const editingChannel = ref<Channel>();
+const webhookVisible = ref(false);
+const webhookChannelId = ref('');
 const detectingId = ref('');
 const deleteTarget = ref<Channel>();
 const deleteName = ref('');
@@ -52,6 +55,7 @@ const filtered = computed(() => {
   return keyword ? rows.value.filter((channel) => channel.name.toLowerCase().includes(keyword)) : rows.value;
 });
 const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+const webhookChannel = computed(() => store.channels.find((channel) => channel.id === webhookChannelId.value));
 
 function statusMeta(channel: Channel) {
   return lineStatusMeta[lineStatusOf(channel)];
@@ -79,6 +83,14 @@ function openEdit(channel: Channel) {
   if (!props.permissions.edit) { ElMessage.warning('当前角色无编辑渠道权限'); return; }
   editingChannel.value = channel;
   dialogVisible.value = true;
+}
+
+/** 创建成功后展示 Webhook，并自动执行一次连接检测（结果体现在列表连接状态） */
+async function openWebhook(channel: Channel) {
+  webhookChannelId.value = channel.id;
+  webhookVisible.value = true;
+  await new Promise((resolve) => window.setTimeout(resolve, 620));
+  if (store.channels.some((item) => item.id === channel.id)) store.detectLine(channel.id);
 }
 
 async function detect(channel: Channel) {
@@ -253,7 +265,9 @@ defineExpose({ openCreate });
       </div>
     </div>
 
-    <LineChannelDialog v-model="dialogVisible" :channel="editingChannel" :teams="store.validTeams" />
+    <LineChannelDialog v-model="dialogVisible" :channel="editingChannel" :teams="store.validTeams" @created="openWebhook" />
+
+    <LineWebhookDialog v-model="webhookVisible" :channel="webhookChannel" />
 
     <ElDialog
       :model-value="Boolean(deleteTarget)"

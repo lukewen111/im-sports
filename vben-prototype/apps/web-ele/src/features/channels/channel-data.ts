@@ -121,38 +121,41 @@ export const seedMessengerPages: Channel[] = [
     name: 'IM Sports 售后支持', teamId: '100003', type: 'messenger', updatedAt: now(),
   },
 ];
-const lineWebhook = (id: string) => `https://api.chatscale-demo.com/webhook/line/${id}`;
+/** LINE Webhook URL：创建与历史数据迁移统一按 LINE Channel ID 生成 */
+export function buildLineWebhookUrl(channelId: string) {
+  return `https://api.chatscale-demo.com/webhook/line/${channelId}`;
+}
 const LINE_SECRET_MASK = '••••••••••••';
 /** LINE 演示渠道：覆盖待接入、已接入、接入异常、停用与长名称 */
 export const seedLineChannels: Channel[] = [
   {
     ...defaults('line', 'channel-line-official'), createdAt: '2026-11-28T09:10:00.000Z', id: 'channel-line-official',
     lineChannelId: '2006123456', lineChannelSecret: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', lineChannelSecretMasked: LINE_SECRET_MASK,
-    lineConnectionStatus: 'connected', lineDetectedAt: '2026-11-28T09:20:00.000Z', lineWebhookUrl: lineWebhook('channel-line-official'),
+    lineConnectionStatus: 'connected', lineDetectedAt: '2026-11-28T09:20:00.000Z', lineWebhookUrl: buildLineWebhookUrl('2006123456'),
     name: 'LINE 官方客服', teamId: DEFAULT_TEAM_ID, type: 'line', updatedAt: now(),
   },
   {
     ...defaults('line', 'channel-line-sea'), createdAt: '2026-12-06T15:30:00.000Z', id: 'channel-line-sea',
     lineChannelId: '2006789012', lineChannelSecret: 'b1c2d3e4f5061728394a5b6c7d8e9f01', lineChannelSecretMasked: LINE_SECRET_MASK,
-    lineConnectionStatus: 'pending', lineWebhookUrl: lineWebhook('channel-line-sea'),
+    lineConnectionStatus: 'pending', lineWebhookUrl: buildLineWebhookUrl('2006789012'),
     name: 'LINE 东南亚支持', teamId: '100002', type: 'line', updatedAt: now(),
   },
   {
     ...defaults('line', 'channel-line-jp'), createdAt: '2026-10-30T11:05:00.000Z', id: 'channel-line-jp',
     lineChannelId: '2006555012', lineChannelSecret: 'c1d2e3f4a5061728394b5c6d7e8f9012disabled', lineChannelSecretMasked: LINE_SECRET_MASK,
-    lineConnectionStatus: 'error', lineDetectedAt: '2026-10-30T11:20:00.000Z', lineDetectReason: 'Webhook 未启用', lineWebhookUrl: lineWebhook('channel-line-jp'),
+    lineConnectionStatus: 'error', lineDetectedAt: '2026-10-30T11:20:00.000Z', lineDetectReason: 'Webhook 未启用', lineWebhookUrl: buildLineWebhookUrl('2006555012'),
     name: 'LINE 日本咨询', teamId: '100003', type: 'line', updatedAt: now(),
   },
   {
     ...defaults('line', 'channel-line-campaign'), createdAt: '2026-11-12T10:40:00.000Z', enabled: false, id: 'channel-line-campaign',
     lineChannelId: '2006333077', lineChannelSecret: 'd1e2f3a4b5061728394c5d6e7f8a9012', lineChannelSecretMasked: LINE_SECRET_MASK,
-    lineConnectionStatus: 'connected', lineDetectedAt: '2026-11-12T10:55:00.000Z', lineWebhookUrl: lineWebhook('channel-line-campaign'),
+    lineConnectionStatus: 'connected', lineDetectedAt: '2026-11-12T10:55:00.000Z', lineWebhookUrl: buildLineWebhookUrl('2006333077'),
     name: 'LINE 活动咨询', teamId: DEFAULT_TEAM_ID, type: 'line', updatedAt: now(),
   },
   {
     ...defaults('line', 'channel-line-longname'), createdAt: '2026-09-18T08:25:00.000Z', id: 'channel-line-longname',
     lineChannelId: '2006999001', lineChannelSecret: 'e1f2a3b4c5061728394d5e6f7a8b9012', lineChannelSecretMasked: LINE_SECRET_MASK,
-    lineConnectionStatus: 'pending', lineWebhookUrl: lineWebhook('channel-line-longname'),
+    lineConnectionStatus: 'pending', lineWebhookUrl: buildLineWebhookUrl('2006999001'),
     name: 'LINE 官方账号-东南亚跨境电商售后服务专用', teamId: '100002', type: 'line', updatedAt: now(),
   },
 ];
@@ -180,7 +183,8 @@ export function normalizeChannel(input: Partial<Channel> & { id: string; name: s
   if (value.type === 'line') {
     value.lineConnectionStatus = value.lineConnectionStatus || 'pending';
     value.lineChannelSecretMasked = value.lineChannelSecretMasked || LINE_SECRET_MASK;
-    value.lineWebhookUrl = value.lineWebhookUrl || lineWebhook(value.id);
+    /* 统一按 LINE Channel ID 生成；历史上用内部 channel.id 拼接的地址在此迁移 */
+    value.lineWebhookUrl = buildLineWebhookUrl(value.lineChannelId || value.id);
   }
   return value;
 }
