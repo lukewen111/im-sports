@@ -25,6 +25,8 @@ export function buildPrototypeMenus(access: ReturnType<typeof usePrototypeAccess
         ]
       : []),
     ...(p.campaigns ? [{ icon: qicon('megaphone'), name: '活动', path: '/campaigns' }] : []),
-    ...(p.settings ? [{ icon: qicon('settings'), name: '设置', path: '/settings/reception/auto-message' }] : []),
+    ...(p.settings || p.settingsData
+      ? [{ icon: qicon('settings'), name: '设置', path: p.settings ? '/settings/reception/auto-message' : '/settings/data/chat-export' }]
+      : []),
   ];
 }

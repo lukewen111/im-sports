@@ -3,6 +3,7 @@ import { computed, ref, watchEffect } from 'vue';
 import { useRoute } from 'vue-router';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
+import { usePrototypeAccess } from '#/features/team/access-store';
 
 interface Props {
   canAccess: boolean;
@@ -11,13 +12,16 @@ interface Props {
 
 const props = defineProps<Props>();
 const route = useRoute();
+const access = usePrototypeAccess();
 
 const STORAGE_KEY = 'im-sports:settings-nav-collapsed';
-const collapsed = ref(readCollapsed());
+const DATA_STORAGE_KEY = 'im-sports:settings-data-nav-collapsed';
+const collapsed = ref(readCollapsed(STORAGE_KEY));
+const dataCollapsed = ref(readCollapsed(DATA_STORAGE_KEY));
 
-function readCollapsed() {
+function readCollapsed(key: string) {
   try {
-    return localStorage.getItem(STORAGE_KEY) === '1';
+    return localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
@@ -26,6 +30,7 @@ function readCollapsed() {
 watchEffect(() => {
   try {
     localStorage.setItem(STORAGE_KEY, collapsed.value ? '1' : '0');
+    localStorage.setItem(DATA_STORAGE_KEY, dataCollapsed.value ? '1' : '0');
   } catch {
     // 本地存储不可用时仅保留内存状态
   }
@@ -38,11 +43,20 @@ const navItems = [
   { icon: 'star-smile', label: '客户满意度', path: '/settings/reception/csat' },
 ];
 
+const canSeeReceptionSettings = computed(() => Boolean(access.current && access.permissions.settings));
+const canSeeDataSettings = computed(() => Boolean(access.current && access.permissions.settingsData));
+
+const dataNavItems = [
+  { icon: 'arrow-up-bracket', label: '聊天记录导出', path: '/settings/data/chat-export' },
+];
+
 function isActive(path: string) {
   return route.path.replace(/\/$/, '') === path;
 }
 
-const pageTitle = computed(() => navItems.find((item) => isActive(item.path))?.label ?? '设置');
+const pageTitle = computed(
+  () => [...navItems, ...dataNavItems].find((item) => isActive(item.path))?.label ?? '设置',
+);
 </script>
 
 <template>
@@ -50,35 +64,70 @@ const pageTitle = computed(() => navItems.find((item) => isActive(item.path))?.l
     <aside class="settings-nav">
       <h2 class="nav-title">设置</h2>
 
-      <button
-        class="nav-heading"
-        type="button"
-        :aria-expanded="!collapsed"
-        aria-controls="settings-nav-items"
-        @click="collapsed = !collapsed"
-      >
-        <span class="heading-text">聊天与接待</span>
-        <QIcon
-          class="heading-arrow"
-          :class="{ 'is-collapsed': collapsed }"
-          color="#62626D"
-          name="chevron-down"
-          :size="14"
-        />
-      </button>
-
-      <div v-show="!collapsed" id="settings-nav-items" class="nav-items">
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.path"
-          :to="item.path"
-          class="nav-item"
-          :class="{ 'is-active': isActive(item.path) }"
+      <template v-if="canSeeReceptionSettings">
+        <button
+          class="nav-heading"
+          type="button"
+          :aria-expanded="!collapsed"
+          aria-controls="settings-nav-items"
+          @click="collapsed = !collapsed"
         >
-          <QIcon class="nav-icon" :name="item.icon" :size="14" />
-          <span class="nav-label">{{ item.label }}</span>
-        </RouterLink>
-      </div>
+          <span class="heading-text">聊天与接待</span>
+          <QIcon
+            class="heading-arrow"
+            :class="{ 'is-collapsed': collapsed }"
+            color="#62626D"
+            name="chevron-down"
+            :size="14"
+          />
+        </button>
+
+        <div v-show="!collapsed" id="settings-nav-items" class="nav-items">
+          <RouterLink
+            v-for="item in navItems"
+            :key="item.path"
+            :to="item.path"
+            class="nav-item"
+            :class="{ 'is-active': isActive(item.path) }"
+          >
+            <QIcon class="nav-icon" :name="item.icon" :size="14" />
+            <span class="nav-label">{{ item.label }}</span>
+          </RouterLink>
+        </div>
+      </template>
+
+      <template v-if="canSeeDataSettings">
+        <button
+          class="nav-heading"
+          :class="{ 'nav-heading-group': canSeeReceptionSettings }"
+          type="button"
+          :aria-expanded="!dataCollapsed"
+          aria-controls="settings-data-nav-items"
+          @click="dataCollapsed = !dataCollapsed"
+        >
+          <span class="heading-text">数据设置</span>
+          <QIcon
+            class="heading-arrow"
+            :class="{ 'is-collapsed': dataCollapsed }"
+            color="#62626D"
+            name="chevron-down"
+            :size="14"
+          />
+        </button>
+
+        <div v-show="!dataCollapsed" id="settings-data-nav-items" class="nav-items">
+          <RouterLink
+            v-for="item in dataNavItems"
+            :key="item.path"
+            :to="item.path"
+            class="nav-item"
+            :class="{ 'is-active': isActive(item.path) }"
+          >
+            <QIcon class="nav-icon" :name="item.icon" :size="14" />
+            <span class="nav-label">{{ item.label }}</span>
+          </RouterLink>
+        </div>
+      </template>
     </aside>
 
     <main class="settings-main">
@@ -151,6 +200,10 @@ const pageTitle = computed(() => navItems.find((item) => isActive(item.path))?.l
 
 .nav-heading:hover {
   background: #efefef;
+}
+
+.nav-heading-group {
+  margin-top: 14px;
 }
 
 .heading-text {

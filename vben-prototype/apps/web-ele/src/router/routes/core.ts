@@ -213,6 +213,12 @@ const coreRoutes: RouteRecordRaw[] = [
             component: () => import('#/views/settings/csat/app.vue'),
             meta: { icon: qicon('star-smile'), title: '客户满意度' },
           },
+          {
+            name: 'ChatExportSettings',
+            path: 'data/chat-export',
+            component: () => import('#/views/settings/chat-export/app.vue'),
+            meta: { icon: qicon('arrow-up-bracket'), title: '聊天记录导出' },
+          },
         ],
       },
       {
