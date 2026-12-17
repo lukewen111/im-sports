@@ -102,17 +102,17 @@ describe('角色与成员授权规则', () => {
     const result = useTeamStore().saveMember({ id: 'another-owner', account: 'other-owner', name: '冒充', role: 'Owner', kind: 'human', online: false, teamIds: ['100001'], version: 0 });
     expect(result.error).toContain('第二个 Owner');
   });
-  it('数据设置权限按角色类型生效：预设管理员默认拥有、存量自定义管理员默认初始化且取消保存后不恢复、普通成员禁用', () => {
+  it('数据设置权限按角色类型生效：预设管理员默认拥有、自定义管理员不默认勾选且支持按需配置、普通成员禁用', () => {
     const roles = useRoleStore();
     const team = useTeamStore();
     const access = usePrototypeAccess();
     // 系统预设角色
     expect(findRole('主管')?.permissions.settingsData).toBe(true);
     expect(findRole('客服')?.permissions.settingsData).toBe(false);
-    // 存量自定义管理员角色缺少 settingsData 字段时首次初始化默认勾选
+    // 存量自定义管理员角色缺少 settingsData 字段时不默认勾选
     const legacyAdminPerms = { ...emptyPermissions(), customers: 'all' } as Record<string, unknown>;
     delete legacyAdminPerms.settingsData;
-    expect(legalizePermissions(legacyAdminPerms as unknown as ReturnType<typeof emptyPermissions>, 'admin').settingsData).toBe(true);
+    expect(legalizePermissions(legacyAdminPerms as unknown as ReturnType<typeof emptyPermissions>, 'admin').settingsData).toBe(false);
     // 普通成员强制不授予
     expect(legalizePermissions({ ...fullPermissions(), settingsData: true }, 'member').settingsData).toBe(false);
     // 自定义管理员取消勾选并保存后，再次 legalize / 读取不得恢复为 true，且路由权限立即收回

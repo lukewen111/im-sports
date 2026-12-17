@@ -138,16 +138,11 @@ function load() {
 
 watch(() => props.roleId, load, { immediate: true });
 
-// 创建角色时：切换为管理员类型默认勾选「数据设置」（可手动取消）；切换为普通成员时清除所有管理员专属权限
-watch(() => draft.value?.kind, (kind, prevKind) => {
-  const d = draft.value;
-  const p = d?.permissions;
-  if (!d || !p || readonly.value) return;
-  if (kind === 'member') {
-    Object.assign(p, legalizePermissions(p, 'member'));
-  } else if (kind === 'admin' && !d.version && prevKind !== 'admin' && access.permissions.settingsData) {
-    p.settingsData = true;
-  }
+// 切换为普通成员时，同步清掉管理员专属权限，避免保存出非法组合
+watch(() => draft.value?.kind, (kind) => {
+  const p = draft.value?.permissions;
+  if (!p || kind !== 'member' || readonly.value) return;
+  Object.assign(p, legalizePermissions(p, 'member'));
 });
 
 watch(roleRecords, (list) => {

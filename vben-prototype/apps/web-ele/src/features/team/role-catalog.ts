@@ -49,8 +49,7 @@ const defaults: RoleRecord[] = [
   { id: 'role-service', name: '客服', kind: 'member', description: '处理本人会话与客户，不具备团队与设置管理权限。', system: true, createdAt: '', version: 1, permissions: { ...fullPermissions(), assigned: 'self', customers: 'self', teamScope: 'team', teams: false, humans: false, ai: false, channels: false, settings: false, settingsData: false, reports: false, reportsService: false, reportsCsat: false, campaigns: false } },
 ];
 const KEY = 'im-support-vben:roles-v1';
-// 普通成员类型不可持有管理员专属权限，存量数据在读取时一并收敛；
-// 已存在的自定义管理员角色首次初始化时默认勾选「数据设置」，显式保存为 false 后不再恢复。
+// 普通成员类型不可持有管理员专属权限，存量数据在读取时一并收敛
 export function legalizePermissions(p: RolePermissions, kind: RoleKind): RolePermissions {
   const value: RolePermissions = {
     ...p,
@@ -58,7 +57,7 @@ export function legalizePermissions(p: RolePermissions, kind: RoleKind): RolePer
     reportsService: Boolean(p.reportsService),
     reportsCsat: Boolean(p.reportsCsat),
     campaigns: Boolean(p.campaigns),
-    settingsData: kind === 'admin' ? (p.settingsData ?? true) : false,
+    settingsData: Boolean(p.settingsData),
   };
   if (kind === 'member') for (const key of ADMIN_ONLY_PERMISSIONS) value[key] = false;
   return value;
