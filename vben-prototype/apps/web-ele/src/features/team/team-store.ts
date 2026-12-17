@@ -39,6 +39,8 @@ export interface TeamMember {
   kind: MemberKind;
   name: string;
   online: boolean;
+  /** Last actual transition to online; absent for legacy records with unknown history. */
+  onlineSince?: string;
   protected?: boolean;
   role: MemberRole;
   teamIds: string[];
@@ -97,6 +99,18 @@ const seedMembers: TeamMember[] = [
   { agentId: 'agent-order', agentName: '订单查询助手', aiSource: 'adam', id: 'member-ai-general', kind: 'ai', name: '小星', online: true, role: 'AI 成员', teamIds: [DEFAULT_TEAM_ID], version: 1 },
 ];
 
+// 新旧演示账号共用预置上线时间，已有时间随本地数据保留。
+function freshSeedMembers(): TeamMember[] {
+  return clone(seedMembers).map((member, index) => ({
+    ...member, onlineSince: member.online ? new Date(Date.now() - (index + 1) * 35 * 60_000).toISOString() : undefined,
+  }));
+}
+
+function onlineSinceFor(previous: TeamMember | undefined, online: boolean) {
+  if (!online) return undefined;
+  return previous?.online ? previous.onlineSince : now();
+}
+
 const agents: AgentOption[] = [
   { health: 'available', id: 'agent-sales', name: '售前助手', published: true },
   { health: 'unavailable', id: 'agent-after-sales', name: '售后助手', published: true },
@@ -120,7 +134,7 @@ function load(): PersistedState {
       const parsed = JSON.parse(saved) as PersistedState;
       if (!localStorage.getItem(CAMPAIGN_AI_SEED_KEY)) {
         if (!parsed.members.some((member) => member.id === 'member-ai-general')) {
-          parsed.members.push(clone(seedMembers.find((member) => member.id === 'member-ai-general')!));
+          parsed.members.push(freshSeedMembers().find((member) => member.id === 'member-ai-general')!);
         }
         localStorage.setItem(CAMPAIGN_AI_SEED_KEY, '1');
       }
@@ -129,6 +143,7 @@ function load(): PersistedState {
         const { avatar: _legacyAvatar, ...teamWithoutAvatar } = team as TeamRecord & { avatar?: string };
         return { ...teamWithoutAvatar, color: team.color || avatarColor(id), id };
       });
+      const seedTimes = new Map(freshSeedMembers().map(member => [member.id, member.onlineSince]));
       parsed.members = parsed.members.map((member) => {
         const aiSource = member.kind === 'ai' ? (member.aiSource || 'adam') : undefined;
         const official = member.kind === 'ai' && aiSource !== 'webhook';
@@ -140,6 +155,7 @@ function load(): PersistedState {
           aiSource,
           exception: authorizationCleared ? undefined : (official && member.agentId && parsed.authorization.status === 'expired' ? 'authorization' : member.exception),
           exceptionBeforeAuthorization: authorizationCleared ? undefined : (official && member.agentId && parsed.authorization.status === 'expired' && member.exception !== 'authorization' ? member.exception : member.exceptionBeforeAuthorization),
+          onlineSince: member.online ? member.onlineSince ?? seedTimes.get(member.id) : undefined,
           teamIds: [...new Set(member.teamIds.map((teamId) => normalizeTeamId(teamId)))],
         };
       });
@@ -152,11 +168,13 @@ function load(): PersistedState {
   } catch {
     // Use deterministic Mock data.
   }
-  return {
+  const initial: PersistedState = {
     authorization: clone(seedAuthorization),
-    members: clone(seedMembers),
+    members: freshSeedMembers(),
     teams: clone(seedTeams),
   };
+  localStorage.setItem(KEY, JSON.stringify(initial));
+  return initial;
 }
 
 function passwordError(password = '', confirmPassword = '') {
@@ -227,6 +245,7 @@ export const useTeamStore = defineStore('im-support-team', () => {
     const value: TeamMember = {
       account: draft.account.trim(), avatar: draft.avatar, enabled: Boolean(draft.enabled), id: draft.id, kind: 'human',
       name: draft.name.trim(), online: Boolean(draft.enabled && previous?.online), protected: previous?.protected, role: normalizeRoleId(draft.role),
+      onlineSince: onlineSinceFor(previous, Boolean(draft.enabled && previous?.online)),
       teamIds: [...new Set(draft.teamIds)], timezone: draft.timezone || 'UTC+08:00', version: (previous?.version ?? 0) + 1,
     };
     const index = members.value.findIndex((member) => member.id === draft.id);
@@ -261,6 +280,7 @@ export const useTeamStore = defineStore('im-support-team', () => {
       exception: localEdit ? previous?.exception : (agent?.health === 'unavailable' ? 'connection' : undefined),
       exceptionBeforeAuthorization: localEdit ? previous?.exceptionBeforeAuthorization : undefined,
       id: draft.id, kind: 'ai', name: draft.name.trim(), online: Boolean(draft.online), role: 'AI 成员',
+      onlineSince: onlineSinceFor(previous, Boolean(draft.online)),
       teamIds: [...new Set(draft.teamIds)], version: (previous?.version ?? 0) + 1,
       webhookToken: isWebhook ? previous?.webhookToken || draft.webhookToken || crypto.randomUUID() : undefined, webhookUrl: isWebhook ? draft.webhookUrl?.trim() : undefined,
     };
@@ -287,7 +307,7 @@ export const useTeamStore = defineStore('im-support-team', () => {
     const member = memberById(id);
     if (!member || member.kind !== 'human') return { error: '人类成员不存在。' };
     member.enabled = enabled;
-    if (!enabled) member.online = false;
+    if (!enabled) { member.online = false; member.onlineSince = undefined; }
     member.version += 1;
     return {};
   }
@@ -298,7 +318,17 @@ export const useTeamStore = defineStore('im-support-team', () => {
     const error = passwordError(password, confirmPassword);
     if (error) return { error };
     member.online = false;
+    member.onlineSince = undefined;
     member.version += 1;
+    return {};
+  }
+
+  function setHumanOnline(id: string, online: boolean): Result {
+    const member = memberById(id);
+    if (!member || member.kind !== 'human') return { error: '人类成员不存在。' };
+    if (online && !member.enabled) return { error: '该成员已停用。' };
+    member.onlineSince = onlineSinceFor(member, online);
+    member.online = online;
     return {};
   }
 
@@ -308,6 +338,7 @@ export const useTeamStore = defineStore('im-support-team', () => {
     const agent = agentById(member.agentId);
     const keepsExpiredAgent = Boolean(authorization.value.status === 'expired' && member.agentId && agent?.published && agent.health !== 'deleted');
     if (online && member.aiSource !== 'webhook' && !keepsExpiredAgent && (!authorized.value || !agent || !agent.published || agent.health === 'deleted')) return { error: '请先恢复有效授权并绑定有效的 AI Agent 后再上线。' };
+    member.onlineSince = onlineSinceFor(member, online);
     member.online = online;
     member.version += 1;
     return {};
@@ -403,7 +434,7 @@ export const useTeamStore = defineStore('im-support-team', () => {
 
   function resetMock() {
     authorization.value = clone(seedAuthorization);
-    members.value = clone(seedMembers);
+    members.value = freshSeedMembers();
     teams.value = clone(seedTeams);
     agentListState.value = 'ready';
   }
@@ -411,6 +442,6 @@ export const useTeamStore = defineStore('im-support-team', () => {
   return {
     agentById, agentListState, agents, aiInTeam, aiMembers, allocateTeamId, authorization, authorized, canUseAgentCatalog,
     canRemoveTeam, completeAuthorization, expireAuthorization, humans, memberById, members, membersOf, publishedAgents,
-    removeMember, removeTeam, resetMock, resetPassword, saveMember, saveTeam, setAiOnline, teamById, teams, toggleHumanEnabled, unbindAuthorization,
+    removeMember, removeTeam, resetMock, resetPassword, saveMember, saveTeam, setAiOnline, setHumanOnline, teamById, teams, toggleHumanEnabled, unbindAuthorization,
   };
 });

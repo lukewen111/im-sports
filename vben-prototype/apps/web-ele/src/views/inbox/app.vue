@@ -1,17 +1,15 @@
 <script setup lang="ts">
+import type { ChannelType } from '#/features/channels/channel-data';
 import type { DemoAttachment, DemoMessage, DemoSession, DemoTranslation, SystemEventType } from '#/features/service/demo-store';
 import type { CsatInvite } from '#/features/csat/csat-data';
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElButton, ElDatePicker, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox, ElOption, ElPopover, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
-import { QiArchive, QiAttachment, QiBookOpen, QiClock, QiCrossCircleCenter, QiCursorClick, QiEmojiSmile, QiInbox, QiInboxLine, QiMore, QiRobot, QiSearch, QiSendRight, QiTransfer, QiTranslate, QiUser, QiUser3 } from 'qingicon-vue';
+import { QiArchive, QiAttachment, QiBookOpen, QiClock, QiCrossCircleCenter, QiCursorClick, QiEmojiSmile, QiInbox, QiInboxLine, QiMore, QiSearch, QiSendRight, QiTransfer, QiTranslate, QiUser } from 'qingicon-vue';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
-
-import type { ChannelType } from '#/features/channels/channel-data';
-
-import { channelMeta } from '#/features/channels/channel-data';
+import { channelMeta, channelTypes } from '#/features/channels/channel-data';
 import { useChannelStore } from '#/features/channels/channel-store';
 import CsatCard from '#/features/csat/CsatCard.vue';
 import { csatReceptionMembers, CSAT_INVITE_SENT_EVENT, CSAT_SYSTEM_COPY, sessionInviteEvents } from '#/features/csat/csat-data';
@@ -21,12 +19,16 @@ import {
   messengerRecallDeletedText, messengerRecallExpiredText, messengerReplyExpiredText,
 } from '#/features/channels/messenger-rules';
 import { useDemoServiceStore } from '#/features/service/demo-store';
+import { memberCandidates, memberSessions, reconcileMemberSelection } from '#/features/service/member-filter';
+import MemberMonitoringGroup from '#/features/service/MemberMonitoringGroup.vue';
+import { aggregateMemberMetrics, formatFirstResponse, formatSessionCount, recordMonitoringMessage } from '#/features/service/monitoring-metrics';
 import { usePrototypeAccess } from '#/features/team/access-store';
 import { useTeamStore } from '#/features/team/team-store';
 import ChannelBrandIcon from '#/features/channels/ChannelBrandIcon.vue';
 import type { ProfileIdentity } from '../personal/profile-identity';
 import { resolveProfileIdentity } from '../personal/profile-identity';
 import CustomerDetail from '#/features/customer-detail/CustomerDetail.vue';
+import { $t } from '#/locales';
 import { formatChatTime } from '#/utils/chat-time';
 
 type GroupKey = 'ai' | 'all' | 'colleagues' | 'ended' | 'mine' | 'pending';
@@ -53,6 +55,8 @@ const csatStore = useCsatStore();
 const route = useRoute();
 
 const group = ref<GroupKey>('mine');
+/* 渠道类型分组：与上方会话分组共用同一选中位，同一时间只允许一个分组被选中 */
+const channelGroup = ref<'' | ChannelType>('');
 const activeId = ref('');
 const input = ref('');
 const endedKeyword = ref('');
@@ -158,20 +162,6 @@ function focusComposerInput() {
 }
 
 if (access.permissions.assigned === 'none' && access.permissions.pending) group.value = 'pending';
-const requestedSession = String(route.query.session || '');
-if (requestedSession) {
-  const session = store.sessionById(requestedSession);
-  activeId.value = requestedSession;
-  if (session) group.value = groupFor(session);
-}
-watch(() => route.query.session, (value) => {
-  if (typeof value !== 'string') return;
-  const session = store.sessionById(value);
-  if (!session) return;
-  group.value = groupFor(session);
-  activeId.value = session.id;
-});
-
 /* ---------------- 时间与状态 ---------------- */
 const pad = (value: number) => String(value).padStart(2, '0');
 const now = ref(Date.now());
@@ -236,9 +226,17 @@ function groupFor(session: DemoSession): GroupKey {
   if (session.assigneeId && session.assigneeId !== access.currentId) return 'colleagues';
   return 'mine';
 }
+function selectGroup(key: GroupKey) {
+  manualFilter(key, null, '');
+}
+function selectChannelGroup(type: ChannelType) {
+  manualFilter('mine', null, type);
+}
+const isGroupActive = (key: GroupKey) => !channelGroup.value && group.value === key;
 const assignedScope = computed(() => access.permissions.assigned);
 const inAssignedScope = (session: DemoSession) => {
   const scope = assignedScope.value;
+  if (session.status === 'pending') return access.permissions.pending;
   if (scope === 'all') return true;
   if (scope === 'team') return Boolean(access.current?.teamIds.includes(session.teamId));
   if (scope === 'self') return session.assigneeId === access.currentId || session.participants.includes(access.currentId);
@@ -247,6 +245,74 @@ const inAssignedScope = (session: DemoSession) => {
 const showAssigned = computed(() => assignedScope.value !== 'none');
 const showPending = computed(() => access.permissions.pending);
 const showEnded = computed(() => assignedScope.value !== 'none' || access.permissions.pending);
+
+const memberGroups = ['ai', 'colleagues'] as const;
+const expanded = ref({ ai: true, colleagues: true });
+const channelsExpanded = ref(false);
+const hovered = ref('');
+const memberId = ref<null | string>(null);
+const listElement = ref<HTMLElement>();
+const stale = ref(!navigator.onLine);
+function updateConnection() {
+  stale.value = !navigator.onLine;
+  now.value = Date.now();
+}
+window.addEventListener('offline', updateConnection);
+window.addEventListener('online', updateConnection);
+onBeforeUnmount(() => {
+  window.removeEventListener('offline', updateConnection);
+  window.removeEventListener('online', updateConnection);
+});
+const canMonitor = computed(() => ['all', 'team'].includes(assignedScope.value));
+watch(() => access.currentId, () => {
+  expanded.value = { ai: true, colleagues: true };
+  hovered.value = '';
+  activeId.value = '';
+  selectGroup(showAssigned.value ? 'mine' : 'pending');
+});
+const monitoring = computed(() => !channelGroup.value && (group.value === 'ai' || group.value === 'colleagues') ? group.value : null);
+const authorized = computed(() => canMonitor.value
+  ? [...new Map(store.sessions.map(s => [s.id, s])).values()].filter(s => s.status === 'active' && inAssignedScope(s))
+  : []);
+function buildGroup(kind: 'ai' | 'human') {
+  const members = memberCandidates(team.members, authorized.value, access.currentId, assignedScope.value, access.current?.teamIds || [], kind);
+  const sessions = memberSessions(authorized.value, members, '');
+  const rows = members.map(member => {
+    const metrics = aggregateMemberMetrics(sessions, member.id);
+    return {
+      member, count: formatSessionCount(metrics.sessionCount),
+      firstResponse: formatFirstResponse(metrics.averageFirstResponseMs),
+      responseStatus: metrics.firstResponseState === 'unavailable' ? $t('monitoring.unavailable') : undefined,
+    };
+  });
+  return { members, rows, sessions };
+}
+const monitored = computed(() => ({ ai: buildGroup('ai'), colleagues: buildGroup('human') }));
+const selectedMembers = computed(() => monitoring.value ? monitored.value[monitoring.value].members : []);
+function resetScroll() {
+  nextTick(() => { if (listElement.value) listElement.value.scrollTop = 0; });
+}
+watch([monitoring, selectedMembers, canMonitor], () => {
+  if (!monitoring.value) return;
+  if (!canMonitor.value) {
+    selectGroup(showAssigned.value ? 'mine' : 'pending');
+    return;
+  }
+  const next = reconcileMemberSelection(memberId.value, selectedMembers.value);
+  if (memberId.value !== next) {
+    memberId.value = next;
+    resetScroll();
+  }
+});
+function manualFilter(key: GroupKey, id: null | string, channel: '' | ChannelType) {
+  if (activeId.value && key === group.value && channelGroup.value === channel && memberId.value === id) return;
+  hovered.value = '';
+  channelGroup.value = channel;
+  group.value = key;
+  memberId.value = id;
+  if (!visible.value.some(s => s.id === activeId.value)) activeId.value = visible.value[0]?.id || '';
+  resetScroll();
+}
 
 const localDate = (value?: string) => {
   if (!value) return '';
@@ -265,7 +331,7 @@ const activeFilterCount = computed(() => {
   if (endedDate.value) count += 1;
   return count;
 });
-const listFiltersActive = computed(() => group.value === 'ended' && Boolean(endedKeyword.value.trim() || activeFilterCount.value));
+const listFiltersActive = computed(() => !channelGroup.value && group.value === 'ended' && Boolean(endedKeyword.value.trim() || activeFilterCount.value));
 function sessionMatchesKeyword(session: DemoSession) {
   const keyword = endedKeyword.value.trim().toLowerCase();
   if (!keyword) return true;
@@ -300,7 +366,7 @@ function clearListFilters() {
 }
 
 const visible = computed(() => {
-  if (group.value === 'ended') {
+  if (group.value === 'ended' && !channelGroup.value) {
     return store.sessions
       .filter((session) => session.status === 'ended' && (session.everAssigned ? inAssignedScope(session) : access.permissions.pending))
       .filter(matchesEndedFilters)
@@ -308,18 +374,35 @@ const visible = computed(() => {
   }
   const rows = store.sessions.filter((session) => session.status !== 'ended');
   let scoped: DemoSession[];
-  if (group.value === 'mine') scoped = rows.filter((session) => session.assigneeId === access.currentId && session.assigneeKind === 'human');
-  else if (group.value === 'ai') scoped = rows.filter((session) => session.assigneeKind === 'ai' && inAssignedScope(session));
-  else if (group.value === 'colleagues') scoped = rows.filter((session) => session.assigneeKind === 'human' && session.assigneeId !== access.currentId && inAssignedScope(session));
-  else if (group.value === 'pending') scoped = rows.filter((session) => session.status === 'pending');
+  if (channelGroup.value) {
+    /* 渠道分组：仅该渠道类型下已分配（人工或 AI）、未结束且当前账号可查看的会话，多实例合并 */
+    scoped = rows
+      .filter((session) => Boolean(session.assigneeId) && Boolean(session.assigneeKind))
+      .filter((session) => store.sessionChannelType(session) === channelGroup.value)
+      .filter((session) => inAssignedScope(session));
+  } else if (group.value === 'mine') scoped = rows.filter((session) => showAssigned.value && session.assigneeId === access.currentId && session.assigneeKind === 'human');
+  else if (monitoring.value) scoped = memberSessions(monitored.value[monitoring.value].sessions, selectedMembers.value, memberId.value);
+  else if (group.value === 'pending') scoped = showPending.value ? rows.filter((session) => session.status === 'pending') : [];
   else scoped = rows.filter((session) => inAssignedScope(session) || (session.status === 'pending' && access.permissions.pending));
   /* PRD §3.3：其他分组不提供搜索与筛选 */
-  return scoped.sort((left, right) => group.value === 'pending'
+  return scoped.sort((left, right) => group.value === 'pending' && !channelGroup.value
     ? +new Date(left.queueEnteredAt || left.createdAt) - +new Date(right.queueEnteredAt || right.createdAt)
     : +new Date(store.lastMessage(right)?.sentAt || right.createdAt) - +new Date(store.lastMessage(left)?.sentAt || left.createdAt));
 });
 
-const active = computed(() => store.sessionById(activeId.value) || visible.value[0]);
+function openRequested(value: unknown) {
+  const session = typeof value === 'string' && store.sessionById(value);
+  if (session && canViewSession(session)) selectSession(session);
+}
+activeId.value = visible.value[0]?.id || '';
+watch(() => route.query.session, openRequested, { immediate: true });
+const active = computed(() => {
+  const session = store.sessionById(activeId.value);
+  return session && canViewSession(session) ? session : undefined;
+});
+watch(active, session => {
+  if (!session) activeId.value = '';
+});
 const csatResult = computed(() => (active.value ? csatStore.evaluatedForSession(active.value.id) : undefined));
 const csatResultTime = computed(() => (csatResult.value?.submittedAt ? formatChatTime(csatResult.value.submittedAt) : ''));
 /** 邀评系统事件只用于展示，不写入会话消息，避免影响未读、排序与消息计数 */
@@ -462,9 +545,12 @@ function messageSummary(session: DemoSession) {
   if (message.kind === 'emoji') return message.content || '[表情]';
   return message.content || '暂无消息';
 }
-watch(visible, (rows) => {
-  if (!rows.some((session) => session.id === activeId.value)) activeId.value = rows[0]?.id || '';
-}, { immediate: true });
+watch(visible, (rows, previous) => {
+  if (!activeId.value && previous.length === 0 && rows[0]) activeId.value = rows[0].id;
+  if (!activeId.value || rows.some(s => s.id === activeId.value)) return;
+  if (!active.value || (monitoring.value && active.value.status !== 'ended')) return;
+  activeId.value = rows[0]?.id || '';
+});
 watch(group, () => {
   /* PRD §3.3：切换离开「已结束」时清空关键词与筛选，再次进入不带入 */
   endedKeyword.value = '';
@@ -480,19 +566,54 @@ const groupCounts = computed(() => {
   const open = store.sessions.filter((session) => session.status === 'active' || session.status === 'pending');
   return {
     all: open.filter((session) => inAssignedScope(session) || (session.status === 'pending' && access.permissions.pending)).length,
-    ai: open.filter((session) => session.assigneeKind === 'ai' && inAssignedScope(session)).length,
-    colleagues: open.filter((session) => session.assigneeKind === 'human' && session.assigneeId !== access.currentId && inAssignedScope(session)).length,
+    ai: monitored.value.ai.sessions.length,
+    colleagues: monitored.value.colleagues.sessions.length,
     mine: open.filter((session) => session.assigneeKind === 'human' && session.assigneeId === access.currentId).length,
     pending: open.filter((session) => session.status === 'pending').length,
   };
 });
-const groupTitle = computed(() => GROUP_TITLES[group.value]);
-/* 已结束分组跟随列表结果（含搜索与筛选），其余分组沿用现有口径 */
-const groupCount = computed(() => (group.value === 'ended' ? visible.value.length : groupCounts.value[group.value]));
+/* 渠道分组数量：已分配（人工或 AI）、未结束、可查看且渠道类型可识别的会话；按会话 ID 去重，同类型多实例合并 */
+const channelTypeCounts = computed(() => {
+  const idsByType = new Map<ChannelType, Set<string>>();
+  store.sessions.forEach((session) => {
+    if (session.status === 'ended' || !session.assigneeId || !session.assigneeKind) return;
+    const type = store.sessionChannelType(session);
+    if (!type || !inAssignedScope(session)) return;
+    if (!idsByType.has(type)) idsByType.set(type, new Set());
+    idsByType.get(type)?.add(session.id);
+  });
+  /* PRD §3.1.4：展示顺序与【渠道管理】的渠道类型顺序一致，不按数量或时间调整 */
+  return channelTypes
+    .filter((type) => (idsByType.get(type)?.size || 0) > 0)
+    .map((type) => ({ count: idsByType.get(type)?.size || 0, type }));
+});
+/* PRD §3.1.5：当前选中的渠道类型数量变为 0 时，自动隐藏该行并切回「我的」 */
+watch(channelTypeCounts, (items) => {
+  if (!channelGroup.value) return;
+  if (items.some((item) => item.type === channelGroup.value)) return;
+  channelGroup.value = '';
+  group.value = 'mine';
+});
+/* 渠道分组的列表标题跟随组内会话归属：本人 > AI 成员 > 同事 */
+const channelGroupTitle = computed(() => {
+  const rows = visible.value;
+  if (rows.some((session) => session.assigneeKind === 'human' && session.assigneeId === access.currentId)) return '我的';
+  if (rows.some((session) => session.assigneeKind === 'ai')) return 'AI 成员';
+  return '同事';
+});
+const groupTitle = computed(() => {
+  if (monitoring.value) return selectedMembers.value.find(m => m.id === memberId.value)?.name || $t('monitoring.' + monitoring.value);
+  return channelGroup.value ? channelGroupTitle.value : GROUP_TITLES[group.value];
+});
+/* 已结束与渠道分组跟随列表结果（含搜索与筛选），其余分组沿用现有口径 */
+const groupCount = computed(() => (channelGroup.value || monitoring.value || group.value === 'ended' ? visible.value.length : groupCounts.value[group.value]));
 
 /* ---------------- 会话操作 ---------------- */
 function selectSession(session: DemoSession) {
+  channelGroup.value = '';
   group.value = groupFor(session);
+  if (monitoring.value && !canMonitor.value) group.value = 'all';
+  memberId.value = monitoring.value ? session.assigneeId || null : null;
   activeId.value = session.id;
 }
 /* 列表内点击只换选中行与聊天区，不改用户手动选中的分组 */
@@ -500,7 +621,7 @@ function pickSession(session: DemoSession) {
   activeId.value = session.id;
 }
 function canViewSession(session: DemoSession) {
-  return session.everAssigned ? inAssignedScope(session) : access.permissions.pending;
+  return session.status === 'pending' || (session.status === 'ended' && !session.everAssigned) ? access.permissions.pending : inAssignedScope(session);
 }
 function openRecent(session: DemoSession) {
   if (!canViewSession(session)) return ElMessage.warning('无权查看该会话，请联系管理员确认数据范围。');
@@ -531,6 +652,7 @@ function takeover() {
   const error = store.takeover(active.value.id, access.currentId);
   if (error) return ElMessage.error(error);
   const sessionId = active.value.id;
+  channelGroup.value = '';
   group.value = 'mine';
   activeId.value = sessionId;
   ElMessage.success('已接管会话');
@@ -573,6 +695,7 @@ function recallAction() {
   if (result.code === 'channel-deleted') return ElMessage.error(`${result.error || '原咨询渠道已删除。'} 不会改用其他渠道创建会话。`);
   if (result.error) return ElMessage.error(result.error);
   if (!result.session) return;
+  channelGroup.value = '';
   group.value = 'mine';
   activeId.value = result.session.id;
   ElMessage.success('已按客户原渠道发起回聊');
@@ -596,9 +719,21 @@ async function end() {
   try {
     await ElMessageBox.confirm('结束后会话进入只读历史。', '结束会话', { confirmButtonText: '结束', cancelButtonText: '取消', type: 'warning' });
   } catch { return; }
+  if (!active.value) return;
   const sessionId = active.value.id;
   const error = store.end(sessionId);
   if (error) return ElMessage.error(error);
+  /* 渠道分组内结束会话：保留渠道选中，收起当前会话并切到列表下一条；数量归零时切回「我的」 */
+  if (channelGroup.value) {
+    const remaining = visible.value;
+    if (remaining.length === 0) {
+      channelGroup.value = '';
+      group.value = 'mine';
+    } else {
+      activeId.value = remaining[0]?.id || '';
+    }
+    return;
+  }
   if (showEnded.value) { group.value = 'ended'; activeId.value = sessionId; }
 }
 
@@ -988,6 +1123,7 @@ function retryMessage(message: DemoMessage) {
   message.status = 'sent';
   message.success = true;
   if (active.value?.messages.at(-1)?.id === message.id) message.sentAt = new Date().toISOString();
+  if (active.value) recordMonitoringMessage(active.value, { ...message, sentAt: new Date().toISOString() });
   ElMessage.success('消息已恢复为成功状态');
 }
 
@@ -1060,24 +1196,45 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
         <span class="rail-title">聊天</span>
       </header>
       <nav class="rail-groups" aria-label="会话分组">
-        <button v-if="showAssigned" class="rail-row" :class="{ active: group === 'mine' }" @click="group = 'mine'">
+        <button v-if="showAssigned" class="rail-row" :class="{ active: isGroupActive('mine') }" @click="selectGroup('mine')">
           <QiUser :size="14" /><span>我的</span><b v-if="groupCounts.mine" class="count">{{ groupCounts.mine }}</b>
         </button>
-        <button v-if="showPending" class="rail-row" :class="{ active: group === 'pending' }" @click="group = 'pending'">
+        <button v-if="showPending" class="rail-row" :class="{ active: isGroupActive('pending') }" @click="selectGroup('pending')">
           <QiClock :size="14" /><span>待分配</span><b v-if="groupCounts.pending" class="count">{{ groupCounts.pending }}</b>
         </button>
-        <button v-if="showAssigned" class="rail-row" :class="{ active: group === 'ai' }" @click="group = 'ai'">
-          <QiRobot :size="14" /><span>AI 成员</span><b v-if="groupCounts.ai" class="count">{{ groupCounts.ai }}</b>
-        </button>
-        <button v-if="showAssigned" class="rail-row" :class="{ active: group === 'colleagues' }" @click="group = 'colleagues'">
-          <QiUser3 :size="14" /><span>同事</span><b v-if="groupCounts.colleagues" class="count">{{ groupCounts.colleagues }}</b>
-        </button>
-        <button v-if="showAssigned || showPending" class="rail-row" :class="{ active: group === 'all' }" @click="group = 'all'">
+        <template v-if="canMonitor">
+          <small v-if="stale" role="status">{{ $t('monitoring.stale') }}</small>
+          <MemberMonitoringGroup
+            v-for="key in memberGroups" :key="key" :group="key" :rows="monitored[key].rows"
+            :total="formatSessionCount(monitored[key].sessions.length)" :expanded="expanded[key]"
+            :selected="monitoring === key" :member-id="memberId" :hovered="hovered" :stale="stale" :now="now"
+            @toggle="expanded[key] = !expanded[key]" @hover="hovered = $event" @select="manualFilter(key, $event, '')"
+          />
+        </template>
+        <button v-if="showAssigned || showPending" class="rail-row" :class="{ active: isGroupActive('all') }" @click="selectGroup('all')">
           <QiInbox :size="14" /><span>全部</span><b v-if="groupCounts.all" class="count">{{ groupCounts.all }}</b>
         </button>
-        <button v-if="showEnded" class="rail-row" :class="{ active: group === 'ended' }" @click="group = 'ended'">
+        <button v-if="showEnded" class="rail-row" :class="{ active: isGroupActive('ended') }" @click="selectGroup('ended')">
           <QiArchive :size="14" /><span>已结束</span>
         </button>
+        <div v-if="channelTypeCounts.length > 0" class="rail-channel">
+          <button type="button" class="rail-row rail-channel-title" :class="{ active: channelGroup && !channelsExpanded }" :aria-expanded="channelsExpanded" @click="channelsExpanded = !channelsExpanded">
+            <span>渠道</span>
+            <QIcon :name="channelsExpanded ? 'chevron-down' : 'chevron-right'" :size="14" />
+          </button>
+          <button
+            v-for="item in channelTypeCounts"
+            v-show="channelsExpanded"
+            :key="item.type"
+            class="rail-row rail-channel-row"
+            :class="{ active: channelGroup === item.type }"
+            @click="selectChannelGroup(item.type)"
+          >
+            <ChannelBrandIcon :size="14" :type="item.type" />
+            <span>{{ channelMeta[item.type].label }}</span>
+            <b v-if="item.count" class="count">{{ item.count }}</b>
+          </button>
+        </div>
       </nav>
     </aside>
 
@@ -1085,8 +1242,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       <aside class="list-pane">
         <header class="list-head">
           <h2>{{ groupTitle }}</h2>
-          <span v-if="groupCount > 0" class="list-head-count">{{ groupCount }}</span>
-          <ElPopover v-if="group === 'ended'" v-model:visible="filterOpen" placement="bottom-end" trigger="click" :width="400" :offset="8" :show-arrow="false" popper-class="inbox-filter-popper">
+          <span v-if="monitoring || groupCount > 0" class="list-head-count">{{ monitoring ? formatSessionCount(groupCount) : groupCount }}</span>
+          <ElPopover v-if="!channelGroup && group === 'ended'" v-model:visible="filterOpen" placement="bottom-end" trigger="click" :width="400" :offset="8" :show-arrow="false" popper-class="inbox-filter-popper">
             <template #reference>
               <button type="button" class="list-filter-btn" aria-label="筛选会话" :aria-expanded="filterOpen">
                 <svg class="filter-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.4 2h9.2l-3.5 4.2v3.9l-2.2-1.2V6.2L1.4 2Z" /></svg>
@@ -1133,10 +1290,10 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
             </div>
           </ElPopover>
         </header>
-        <div v-if="group === 'ended'" class="list-search">
+        <div v-if="!channelGroup && group === 'ended'" class="list-search">
           <ElInput v-model="endedKeyword" clearable placeholder="搜索聊天" class="list-search-input" />
         </div>
-        <div class="conv-list">
+        <div ref="listElement" class="conv-list">
           <button
             v-for="session in visible"
             :key="session.id"
@@ -1157,7 +1314,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
               <span class="conv-mid">
                 <small>{{ messageSummary(session) }}</small>
                 <em v-if="session.assigneeId === access.currentId && session.unread" class="unread">{{ session.unread }}</em>
-                <span v-if="group === 'pending'" class="wait">{{ waitLabel(session) }}</span>
+                <span v-if="!channelGroup && group === 'pending'" class="wait">{{ waitLabel(session) }}</span>
               </span>
             </span>
           </button>
@@ -1548,15 +1705,19 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 }
 
 /* ---------- 第一栏 ---------- */
-.group-rail { display: flex; flex-direction: column; min-width: 0; padding: 12px 10px; overflow: auto; }
+.group-rail { display: flex; flex-direction: column; min-width: 0; padding: 12px 10px; overflow: auto; scrollbar-gutter: stable; }
 .rail-head { display: flex; flex: 0 0 auto; align-items: center; min-height: 52px; margin: 0 0 8px 2px; padding: 0 10px; }
-.rail-groups { display: grid; gap: 2px; }
+.rail-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .rail-title { display: inline-flex; align-items: center; color: var(--ui-ink); font-size: 17px; font-weight: 600; line-height: 24px; }
 .rail-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; background: transparent; border: 0; border-radius: 8px; transition: background-color 0.15s ease, color 0.15s ease; }
 .rail-row:hover { color: var(--ink); background: var(--surface-control); }
 .rail-row.active { color: var(--ink); font-weight: 600; background: var(--surface-selected, #d9d9da); }
 .rail-row span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .count { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+/* 折叠只切换渠道行可见性，保留当前会话筛选。 */
+.rail-channel { display: grid; gap: 2px; margin-top: 12px; }
+.rail-channel-title .q-icon { flex: none; }
+.rail-channel-title { padding: 6px 10px; color: var(--ink-3); font-size: 12px; font-weight: 500; line-height: 18px; }
 
 /* ---------- 第二栏 ---------- */
 /* 浮起白面板：画布灰底 + 四周 12px 灰间隙，无投影，圆角内裁切 */
@@ -1580,7 +1741,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
   border-right: 1px solid #ececed;
 }
 .list-head { display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 52px; padding: 0 16px; }
-.list-head h2 { margin: 0; color: var(--ui-ink); font-size: 17px; font-weight: 600; line-height: 24px; }
+.list-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; color: var(--ui-ink); font-size: 17px; font-weight: 600; line-height: 24px; }
 .list-head-count { color: var(--ink-2); font-size: 13px; font-weight: 600; }
 .list-filter-btn { position: relative; display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; color: var(--ink-2); cursor: pointer; background: transparent; border: 0; border-radius: 8px; transition: color 0.15s ease, background-color 0.15s ease; }
 .list-filter-btn:hover { color: var(--ink); background: var(--surface-muted); }

@@ -1,5 +1,6 @@
 import type { ChannelType } from '../channels/channel-data';
 import type { InterfaceLocale } from './interface-locale';
+import type { MemberFirstResponse } from './monitoring-metrics';
 
 import { ref, watch } from 'vue';
 
@@ -14,6 +15,7 @@ import { useTeamStore } from '../team/team-store';
 import { presetTranslations, seedCustomers, seedSessions } from './demo-seed';
 import { LINE_SERVICE_SEED_KEY, lineSeedCustomers, lineSeedSessions } from './line-conversation-seed';
 import { normalizeInterfaceLocale } from './interface-locale';
+import { recordMonitoringAssignment, recordMonitoringMessage, replayMonitoringRecords } from './monitoring-metrics';
 import { corpusTranslation } from './translation-corpus';
 
 export type SessionStatus = 'active' | 'ended' | 'pending';
@@ -121,6 +123,7 @@ export interface DemoSession {
   firstResponseAt?: string;
   id: string;
   messages: DemoMessage[];
+  memberFirstResponses?: Record<string, MemberFirstResponse>;
   originChannelId?: string;
   participants: string[];
   queueEnteredAt?: string;
@@ -217,9 +220,8 @@ export interface NotificationState extends MemberNotificationSettings {
   lastTrigger?: NotificationTrigger;
 }
 
-// v14 补充 Messenger 媒体加载失败演示消息。
-const KEY = 'im-support-vben:service-demo-v14';
-const LEGACY_KEYS = ['im-support-vben:service-demo-v13', 'im-support-vben:service-demo-v12', 'im-support-vben:service-demo-v11', 'im-support-vben:service-demo-v10', 'im-support-vben:service-demo-v9', 'im-support-vben:service-demo-v8', 'im-support-vben:service-demo-v7', 'im-support-vben:service-demo-v6', 'im-support-vben:service-demo-v5', 'im-support-vben:service-demo-v4', 'im-support-vben:service-demo-v3', 'im-support-vben:service-demo-v2', 'im-support-vben:service-demo-v1'];
+// v15 补充 Telegram 跨实例接待中会话，用于渠道分组多实例合并演示。
+const KEY = 'im-support-vben:service-demo-v15';
 const LANGUAGES = ['简体中文', '繁体中文', '英语', '越南语', '泰语', '高棉语', '缅甸语', '老挝语', '西班牙语'];
 const seedAutoMessages = (): AutoMessageSettings => ({
   assign: [{ content: 'Your session has been assigned to a customer service representative who will assist you shortly.', id: 'auto-assign-1', language: '英语' }],
@@ -259,8 +261,7 @@ interface PersistedState {
 
 function loadState(): Partial<PersistedState> {
   try {
-    // 迁移策略：旧版本 key 不做兼容解析，直接删除，首次启动写入新种子。
-    LEGACY_KEYS.forEach((legacyKey) => localStorage.removeItem(legacyKey));
+    // Preserve older snapshots; monitoring must never clear existing local data.
     const raw = localStorage.getItem(KEY);
     if (raw) return JSON.parse(raw) as Partial<PersistedState>;
   } catch {
@@ -290,7 +291,8 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   const channels = useChannelStore();
   const saved = loadState();
   const customers = ref<DemoCustomer[]>(applyPresence(Array.isArray(saved.customers) && saved.customers.length > 0 ? saved.customers : clone(seedCustomers)));
-  const sessions = ref<DemoSession[]>(Array.isArray(saved.sessions) && saved.sessions.length > 0 ? saved.sessions : seedSessions());
+  const scriptedSessions = seedSessions();
+  const sessions = ref<DemoSession[]>(Array.isArray(saved.sessions) && saved.sessions.length > 0 ? saved.sessions : scriptedSessions);
   // LINE 会话单独补齐，避免升级服务端种子 key 清空已有演示数据
   const lineSessions = lineSeedSessions();
   if (!lineSessions.every((session) => sessions.value.some((item) => item.id === session.id))) {
@@ -300,11 +302,22 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     });
     const sessionIds = new Set(sessions.value.map((session) => session.id));
     lineSessions.forEach((session) => {
-      if (!sessionIds.has(session.id)) sessions.value.push(clone(session));
+      if (sessionIds.has(session.id)) return;
+      sessions.value.push(clone(session));
     });
     localStorage.setItem(LINE_SERVICE_SEED_KEY, '1');
   }
   // 默认值打底再合并已存配置，保证后续新增字段对历史数据也有默认值
+  // 只为能匹配原始脚本的本地种子恢复模拟初始接待人，保留用户后续的转接记录。
+  const scripts = new Map([...scriptedSessions, ...lineSessions].map(s => [s.id, s]));
+  for (const session of sessions.value) {
+    if (session.memberFirstResponses) continue;
+    const script = scripts.get(session.id);
+    const original = script && script.messages.every((m, i) => session.messages[i]?.id === m.id);
+    const memberId = original && (script.messages.find(m => m.role === 'agent' || m.role === 'ai')?.senderId || script.assigneeId);
+    session.memberFirstResponses = replayMonitoringRecords(session, memberId
+      ? { assignedAt: session.createdAt, memberId } : undefined);
+  }
   const reception = ref<ReceptionSettings>({
     alertBlueMinutes: 5, alertOrangeMinutes: 15, alertRedMinutes: 20, alertYellowMinutes: 10,
     browserNotification: false, firstResponseMinutes: 2, inactiveCloseMinutes: 10, receiveTranslation: false,
@@ -407,11 +420,12 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (session.status === 'ended') return '会话已结束，不能分配。';
     const member = team.memberById(memberId);
     if (!member) return '成员不存在。';
-    if (!member.enabled) return '该成员已停用，不可接待此会话。';
+    if (member.kind === 'human' ? !member.enabled : member.enabled === false) return '该成员已停用，不可接待此会话。';
     if (!member.online) return '该成员当前离线，不可接待此会话。';
     if (member.kind === 'human' && !member.teamIds.includes(session.teamId)) return '该成员当前不可接待此会话。';
     if (session.assigneeId === memberId) return '该会话已由该成员接待。';
     const wasAssigned = session.everAssigned === true;
+    recordMonitoringAssignment(session, memberId, nowIso());
     session.assigneeId = memberId;
     session.assigneeKind = member.kind;
     session.status = 'active';
@@ -461,6 +475,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     const member = team.memberById(memberId)!;
     const session = check.session;
     const wasAssigned = session.everAssigned === true;
+    recordMonitoringAssignment(session, memberId, nowIso());
     session.assigneeId = memberId;
     session.assigneeKind = 'human';
     session.status = 'active';
@@ -608,6 +623,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
       attachment: options.attachment, content: text, id: uid('msg'), kind: options.kind || (options.attachment ? (options.attachment.kind === 'video' ? 'video' : 'image') : 'text'),
       originalLanguage: settings.workLanguage, role: 'agent', senderId: memberId, senderName: member?.name, sentAt: nowIso(), status: 'sent', success: true,
     });
+    recordMonitoringMessage(session, session.messages.at(-1)!);
     if (!session.firstResponseAt) session.firstResponseAt = nowIso();
     session.unread = 0;
     consumeNotification(memberId);
@@ -643,6 +659,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
       participants: canAssign ? [member.id] : [], queueEnteredAt: canAssign ? undefined : createdAt,
       startUrl: channel.type === 'chat-page' ? channel.chatPageUrl : undefined, status: canAssign ? 'active' : 'pending', teamId, unread: 0,
     };
+    if (canAssign) recordMonitoringAssignment(session, memberId, createdAt);
     if (!canAssign) session.messages.push(systemEvent('pending', createdAt, '进入待分配'));
     sessions.value.unshift(session);
     return { session };
@@ -704,6 +721,10 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
       content: payload.content, id: uid('msg'), kind: 'text', originalLanguage: payload.language || '简体中文',
       role: 'customer', sentAt, status: 'sent', success: true,
     });
+    const record = target.assigneeId && target.memberFirstResponses?.[target.assigneeId];
+    // 客户消息先到达、自动分配后才写入消息列表时，从接手时刻起算。
+    if (record && !record.startedAt && sentAt < record.assignedAt) record.startedAt = record.assignedAt;
+    recordMonitoringMessage(target, target.messages.at(-1)!);
     if (target.assigneeKind === 'human') target.unread += 1;
     triggerNotification(target.id);
     return target;
@@ -722,7 +743,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (member) {
       if (patch.nickname) member.name = patch.nickname;
       if (patch.avatar !== undefined) member.avatar = patch.avatar;
-      if (patch.accepting !== undefined) member.online = patch.accepting && Boolean(member.enabled);
+      if (patch.accepting !== undefined) team.setHumanOnline(memberId, patch.accepting);
       if (patch.timezone !== undefined) member.timezone = patch.timezone;
       member.version += 1;
     }

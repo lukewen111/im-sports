@@ -1,0 +1,15 @@
+{
+  "ai": "AI 成员",
+  "colleagues": "同事",
+  "all": "全部",
+  "online": "在线",
+  "offline": "离线",
+  "onlineDuration": "在线时长",
+  "firstResponse": "平均首响",
+  "connection": "连接异常",
+  "authorization": "授权异常",
+  "agent": "Agent 已失效",
+  "stale": "连接中断，数据未更新",
+  "unavailable": "获取失败",
+  "noResponse": "暂无有效首响"
+}

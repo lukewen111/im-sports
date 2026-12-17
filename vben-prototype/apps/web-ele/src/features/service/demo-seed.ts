@@ -237,6 +237,8 @@ export const seedCustomers: DemoCustomer[] = [
   makeCustomer({ browser: 'Messenger 455', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: '', firstVisitAgo: 10080, id: 'customer-10026', lastVisitAgo: dayAgo(3, 12, 0), name: 'Leo', os: 'Android 14', phone: '', referrer: '', region: '新加坡', remark: 'Messenger 私信 · 已结束会话', seed: 1026, visitCount: 1 }),
   makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: '', firstVisitAgo: 12, id: 'customer-10027', lastVisitAgo: 12, name: 'Tina', os: 'iOS 18', phone: '', referrer: '', region: '中国·上海', remark: 'Messenger 私信 · 待分配', seed: 1027, visitCount: 1 }),
   makeCustomer({ browser: 'Messenger 456', channelId: 'channel-messenger-imsports', channelType: 'messenger', device: '移动端', durationSeconds: 0, email: 'youzi@game.example.com', firstVisitAgo: 1440, id: 'customer-10028', lastVisitAgo: 7, name: '小柚子', os: 'Android 14', phone: '', referrer: '', region: '中国·广州', remark: 'Messenger 私信 · 窗口内人工接待', seed: 1028, visitCount: 2 }),
+  /* Telegram 售前 Bot 游客：与充值 Bot 同渠道类型、不同实例 */
+  makeCustomer({ browser: 'Telegram 11.2', channelId: 'channel-telegram-sales', channelType: 'telegram', device: '移动端', durationSeconds: 0, email: 'aluo@game.example.com', firstVisitAgo: 1400, id: 'customer-10029', lastVisitAgo: 14, name: '阿洛', os: 'iOS 18', phone: '', referrer: '', region: '中国·武汉', remark: 'TG 售前咨询 · 新活动登记', seed: 1029, visitCount: 1 }),
 ];
 
 /* ----------------------------------------------------------------------------
@@ -383,6 +385,8 @@ const buildSession = (input: SessionSeedInput): DemoSession => {
 const WEB = { channelId: WEB_WIDGET, channelType: 'web-widget' as ChannelType, teamId: DEFAULT_TEAM_ID };
 const CHAT = { channelId: CHAT_PAGE, channelType: 'chat-page' as ChannelType, teamId: DEFAULT_TEAM_ID };
 const TG = { channelId: TELEGRAM, channelType: 'telegram' as ChannelType, teamId: '100002' };
+/* Telegram 另一 Bot 实例：用于演示渠道分组按渠道类型合并多实例 */
+const TG_SALES = { channelId: 'channel-telegram-sales', channelType: 'telegram' as ChannelType, teamId: '100002' };
 const MSG_OFFICIAL = { channelId: 'channel-messenger-imsports', channelType: 'messenger' as ChannelType, teamId: DEFAULT_TEAM_ID };
 const MSG_SUPPORT = { channelId: 'channel-messenger-support', channelType: 'messenger' as ChannelType, teamId: '100003' };
 const MSG_SEA = { channelId: 'channel-messenger-sea', channelType: 'messenger' as ChannelType, teamId: '100002' };
@@ -1152,6 +1156,18 @@ const seedSessionList: DemoSession[] = [
     id: 'session-20261130026', spanMinutes: 25, status: 'pending', steps: [
       customerStep(0.5, '请问有人吗？主页活动奖品还没收到'),
       pendingStep(0.2),
+    ],
+  }),
+
+  /* Telegram 多实例：另一 Bot 实例的接待中会话，渠道分组内合并统计 */
+  buildSession({
+    ...TG_SALES, actor: CHENYI, assignee: chenyi, customerId: 'customer-10029', finalAgo: 14,
+    id: 'session-20261130028', spanMinutes: 38, status: 'active', steps: [
+      customerStep(0.5, '新活动的礼包在 TG 这边也能领吗？'),
+      agentStep(1.2, '您好，可以，TG 售前和官网用的是同一套活动。'),
+      customerStep(0.6, '那我把区服和角色 ID 发这里就行？'),
+      agentStep(1, '是的，发我区服和角色 ID，我这边帮您登记。'),
+      customerStep(0.4, '区服 1008，ID 552019'),
     ],
   }),
 ];

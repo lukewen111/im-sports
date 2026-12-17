@@ -1,0 +1,15 @@
+{
+  "ai": "AI members",
+  "colleagues": "Colleagues",
+  "all": "All",
+  "online": "Online",
+  "offline": "Offline",
+  "onlineDuration": "Online duration",
+  "firstResponse": "Average first response",
+  "connection": "Connection error",
+  "authorization": "Authorization error",
+  "agent": "Agent unavailable",
+  "stale": "Connection lost · data not updated",
+  "unavailable": "Unavailable",
+  "noResponse": "No valid first response"
+}
