@@ -150,6 +150,12 @@ const coreRoutes: RouteRecordRaw[] = [
             meta: { icon: qicon('chart'), title: '客服' },
           },
           {
+            name: 'ReportAgentActivity',
+            path: 'agent-activity',
+            component: () => import('#/views/reports/agent-activity/app.vue'),
+            meta: { icon: qicon('clock'), title: '客服活动' },
+          },
+          {
             name: 'ReportCsat',
             path: 'csat',
             component: () => import('#/views/reports/csat/app.vue'),

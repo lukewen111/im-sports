@@ -129,4 +129,32 @@ describe('角色与成员授权规则', () => {
     expect(access.permissions.settingsData).toBe(false);
     expect(access.canVisit('/settings/data/chat-export')).toBe(false);
   });
+  it('客服活动权限按 PRD 3.2 生效：Owner 拥有、预设主管与存量/新建自定义管理员默认不拥有、仅 Owner 可配置且撤权生效', () => {
+    const roles = useRoleStore();
+    const team = useTeamStore();
+    const access = usePrototypeAccess();
+    // Owner 固定拥有；系统预设主管与预设客服默认不拥有
+    expect(access.permissions.reportsAgentActivity).toBe(true);
+    expect(findRole('主管')?.permissions.reportsAgentActivity).toBe(false);
+    expect(findRole('客服')?.permissions.reportsAgentActivity).toBe(false);
+    // 存量自定义管理员升级不自动授权
+    const legacyAdmin = { ...emptyPermissions(), reports: true } as Record<string, unknown>;
+    delete legacyAdmin.reportsAgentActivity;
+    expect(legalizePermissions(legacyAdmin as unknown as ReturnType<typeof emptyPermissions>, 'admin').reportsAgentActivity).toBe(false);
+    // 普通成员强制不授予
+    expect(legalizePermissions({ ...fullPermissions(), reportsAgentActivity: true }, 'member').reportsAgentActivity).toBe(false);
+    // 仅持有「客服活动」权限的自定义管理员可访问该页但不可访问其他报告页
+    expect(roles.save({ ...draft(), id: 'custom-activity-admin', name: '活动专员', kind: 'admin', permissions: { ...emptyPermissions(), reportsAgentActivity: true } })).toBeUndefined();
+    const member = team.memberById('member-chenyi')!;
+    member.role = 'custom-activity-admin';
+    access.currentId = member.id;
+    expect(access.canVisit('/reports/agent-activity')).toBe(true);
+    expect(access.canVisit('/reports/overview')).toBe(false);
+    expect(access.canVisit('/reports/service')).toBe(false);
+    // 撤权后立即收回访问资格
+    access.currentId = 'member-owner';
+    expect(roles.save({ ...findRole('custom-activity-admin')!, permissions: { ...emptyPermissions(), customers: 'self', reportsAgentActivity: false } })).toBeUndefined();
+    access.currentId = member.id;
+    expect(access.canVisit('/reports/agent-activity')).toBe(false);
+  });
 });
