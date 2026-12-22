@@ -227,25 +227,14 @@ export function buildAgentActivityFixtures(
     } else {
       // AI Members: only online or offline, never suspended or logged_out
       if (member.id === 'member-ai-after-sales') {
-        // 小橙: manually set offline for recent 2 days -> demonstrates inactive AI hidden when toggle is ON!
+        // 小橙: manually offline across entire recent 35 days -> always hidden when "Hide Inactive" is ON (today/7d/30d)
         for (let d = historyDays; d >= 1; d -= 1) {
           const ds = addDays(todayStart, -d);
-          if (d <= 2) {
-            segments.push({ end: ds + DAY_MS, start: ds, status: 'offline' });
-          } else {
-            segments.push(
-              ...buildDailySegments(ds, ds + DAY_MS, {
-                slots: [
-                  [0, 18, 'online'],
-                  [18, 24, 'offline'],
-                ],
-              }),
-            );
-          }
+          segments.push({ end: ds + DAY_MS, start: ds, status: 'offline' });
         }
         segments.push({ end: now, start: todayStart, status: 'offline' });
         currentStatus = 'offline';
-        currentStateSince = addDays(todayStart, -2);
+        currentStateSince = addDays(todayStart, -historyDays);
       } else {
         // 小麦 / 小星: mostly online 24/7 with an occasional maintenance offline window in history
         for (let d = historyDays; d >= 1; d -= 1) {
@@ -284,35 +273,73 @@ export function buildAgentActivityFixtures(
     }
   }
 
-  // Add an inactive human member (never logged in today) to demonstrate "Hide Inactive Members" switch clearly
-  const inactiveSegments: ActivityInterval[] = [];
+  // Inactive human #1 (周明, 售后服务团队): never logged in during entire 32-day window -> hidden in today/yesterday/7d/30d
+  const zhoumingSegments: ActivityInterval[] = [];
   for (let d = historyDays; d >= 1; d -= 1) {
     const ds = addDays(todayStart, -d);
-    if (d >= 4) {
-      inactiveSegments.push(
-        ...buildDailySegments(ds, ds + DAY_MS, {
-          slots: [
-            [0, 10, 'logged_out'],
-            [10, 16, 'online'],
-            [16, 24, 'logged_out'],
-          ],
-        }),
-      );
-    } else {
-      inactiveSegments.push({ end: ds + DAY_MS, start: ds, status: 'logged_out' });
-    }
+    zhoumingSegments.push({ end: ds + DAY_MS, start: ds, status: 'logged_out' });
   }
-  inactiveSegments.push({ end: now, start: todayStart, status: 'logged_out' });
+  zhoumingSegments.push({ end: now, start: todayStart, status: 'logged_out' });
   records.push({
     createdAt: launchedAt,
-    currentStateSince: addDays(todayStart, -3),
+    currentStateSince: addDays(todayStart, -historyDays),
     currentStatus: 'logged_out',
     id: 'member-demo-zhouming',
     kind: 'human',
     memberships: [{ start: launchedAt, teamId: '100003' }],
     name: '周明',
-    segments: inactiveSegments,
+    segments: zhoumingSegments,
     username: 'zhouming@imsports.com',
+  });
+
+  // Inactive human #2 (韩雪, 通用团队): never logged in during entire 32-day window -> hidden in today/yesterday/7d/30d
+  const hanxueSegments: ActivityInterval[] = [];
+  for (let d = historyDays; d >= 1; d -= 1) {
+    const ds = addDays(todayStart, -d);
+    hanxueSegments.push({ end: ds + DAY_MS, start: ds, status: 'logged_out' });
+  }
+  hanxueSegments.push({ end: now, start: todayStart, status: 'logged_out' });
+  records.push({
+    createdAt: launchedAt,
+    currentStateSince: addDays(todayStart, -historyDays),
+    currentStatus: 'logged_out',
+    id: 'member-demo-hanxue',
+    kind: 'human',
+    memberships: [{ start: launchedAt, teamId: DEFAULT_TEAM_ID }],
+    name: '韩雪',
+    segments: hanxueSegments,
+    username: 'hanxue@imsports.com',
+  });
+
+  // Inactive human #3 (赵雷, 售前服务团队): inactive across recent 7 days, had login 10+ days ago (demonstrates AT-06 across 7d vs 30d)
+  const zhaoleiSegments: ActivityInterval[] = [];
+  for (let d = historyDays; d >= 1; d -= 1) {
+    const ds = addDays(todayStart, -d);
+    if (d >= 10 && d <= 14) {
+      zhaoleiSegments.push(
+        ...buildDailySegments(ds, ds + DAY_MS, {
+          slots: [
+            [0, 9.5, 'logged_out'],
+            [9.5, 16.5, 'online'],
+            [16.5, 24, 'logged_out'],
+          ],
+        }),
+      );
+    } else {
+      zhaoleiSegments.push({ end: ds + DAY_MS, start: ds, status: 'logged_out' });
+    }
+  }
+  zhaoleiSegments.push({ end: now, start: todayStart, status: 'logged_out' });
+  records.push({
+    createdAt: launchedAt,
+    currentStateSince: addDays(todayStart, -9),
+    currentStatus: 'logged_out',
+    id: 'member-demo-zhaolei',
+    kind: 'human',
+    memberships: [{ start: launchedAt, teamId: '100002' }],
+    name: '赵雷',
+    segments: zhaoleiSegments,
+    username: 'zhaolei@imsports.com',
   });
 
   // Add a historical deleted human member (deleted yesterday 18:00 -> appears only in All Members for historical ranges)

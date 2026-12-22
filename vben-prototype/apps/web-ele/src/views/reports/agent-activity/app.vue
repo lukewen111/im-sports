@@ -919,7 +919,8 @@ onBeforeUnmount(() => {
   background: #dc2626;
 }
 
-.legend-dot.is-logged-out {
+.legend-dot.is-logged-out,
+.legend-dot.is-logged_out {
   background: #d4d4d8;
 }
 
@@ -1518,6 +1519,40 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   margin-bottom: 4px;
+}
+
+.activity-tooltip .legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.activity-tooltip .legend-dot.is-online {
+  background: #1e9e5b;
+}
+
+.activity-tooltip .legend-dot.is-suspended {
+  background: #f59e0b;
+}
+
+.activity-tooltip .legend-dot.is-offline {
+  background: #dc2626;
+}
+
+.activity-tooltip .legend-dot.is-logged_out {
+  background: #d4d4d8;
+}
+
+.activity-tooltip .legend-dot.is-missing {
+  background: repeating-linear-gradient(
+    -45deg,
+    #9ca3af,
+    #9ca3af 2px,
+    #e5e7eb 2px,
+    #e5e7eb 4px
+  );
 }
 
 .activity-tooltip .tip-row {
