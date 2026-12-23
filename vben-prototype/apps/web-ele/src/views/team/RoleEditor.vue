@@ -80,7 +80,7 @@ const matrix: PermGroup[] = [
     module: '报告',
     items: [
       { key: 'reports', label: '概览', hint: '可查看实时会话状态、成员状态及总会话数趋势，无数据范围。' },
-      { key: 'reportsService', label: '客服', hint: '可查看客服会话量、首响与效率明细，团队筛选仅决定统计哪些成员，无数据范围。' },
+      { key: 'reportsService', label: '客服表现', hint: '可查看客服会话量、首响与效率明细，团队筛选仅决定统计哪些成员，无数据范围。' },
       { key: 'reportsAgentActivity', label: '客服活动', hint: '可查看和导出当前租户全部团队及成员的实时与历史状态活动时间轴，无数据范围。' },
       { key: 'reportsCsat', label: '客户满意度', hint: '可查看客户满意度指标、评分分布、评价明细及原会话记录，无数据范围。' },
     ],

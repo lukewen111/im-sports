@@ -147,7 +147,7 @@ const coreRoutes: RouteRecordRaw[] = [
             name: 'ReportService',
             path: 'service',
             component: () => import('#/views/reports/service/app.vue'),
-            meta: { icon: qicon('chart'), title: '客服' },
+            meta: { icon: qicon('chart'), title: '客服表现' },
           },
           {
             name: 'ReportAgentActivity',

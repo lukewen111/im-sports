@@ -36,6 +36,7 @@ import { resolveProfileIdentity } from '../personal/profile-identity';
 
 import MemberSelectionPanel from './MemberSelectionPanel.vue';
 import TeamMultiSelect from './TeamMultiSelect.vue';
+import TeamOverflowCell from './TeamOverflowCell.vue';
 import RoleConfiguration from './RoleConfiguration.vue';
 import { usePrototypeAccess } from '#/features/team/access-store';
 import { findRole, normalizeRoleId, permissionsError, roleName, roleRecords } from '#/features/team/role-catalog';
@@ -103,7 +104,7 @@ const memberAvatarText = (member: Pick<TeamMember, 'avatar' | 'id' | 'name'>) =>
 const memberAvatarStyle = (member: Pick<TeamMember, 'avatar' | 'id' | 'name'>) => ({ backgroundColor: memberIdentity(member).avatarColor, color: '#fff' });
 const teamAvatarText = (team: Pick<TeamRecord, 'name'>) => avatarText(team.name);
 const teamAvatarStyle = (team: Pick<TeamRecord, 'id'> & { color?: string }) => ({ backgroundColor: team.color || avatarColor(team.id), color: '#fff' });
-const teamNames = (ids: string[]) => ids.map((id) => store.teamById(id)?.name).filter(Boolean).join('、');
+const memberTeams = (ids: string[]) => ids.map((id) => store.teamById(id)).filter((team): team is TeamRecord => Boolean(team));
 
 const filteredRows = computed<Array<TeamMember | TeamRecord>>(() => {
   const query = keyword.value.trim().toLowerCase();
@@ -572,7 +573,7 @@ const disabledTeamIdsForMember = computed(() => editing.value?.kind === 'ai'
           <ElTableColumn label="成员" min-width="260"><template #default="scope"><span class="member-name"><i :style="memberAvatarStyle(scope.row)"><img v-if="scope.row.avatar" :src="scope.row.avatar" alt="" /><span v-else>{{ memberAvatarText(scope.row) }}</span></i><span><b>{{ scope.row.account || scope.row.id }}</b><small>{{ scope.row.id }}</small></span></span></template></ElTableColumn>
           <ElTableColumn label="角色" min-width="120"><template #default="scope"><span class="ui-tag" :class="scope.row.role === 'Owner' ? 'is-solid' : 'is-neutral'">{{ roleName(scope.row.role) }}</span></template></ElTableColumn>
           <ElTableColumn label="类型" min-width="130"><template #default="scope"><span class="ui-tag" :class="scope.row.kind === 'ai' ? 'is-outline is-ai' : 'is-neutral'">{{ scope.row.kind === 'ai' ? 'AI 成员' : '人类成员' }}</span></template></ElTableColumn>
-          <ElTableColumn label="团队" min-width="220"><template #default="scope">{{ teamNames(scope.row.teamIds) }}</template></ElTableColumn>
+          <ElTableColumn label="团队" min-width="220"><template #default="scope"><TeamOverflowCell :teams="memberTeams(scope.row.teamIds)" /></template></ElTableColumn>
           <ElTableColumn label="在线状态" min-width="190">
             <template #default="scope">
               <span class="online" :class="{ off: !scope.row.online }"><i class="status-dot" aria-hidden="true" />{{ scope.row.online ? '在线' : '离线' }}</span>

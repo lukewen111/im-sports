@@ -209,6 +209,21 @@
 .detail-action-bar { position: sticky; z-index: 5; bottom: 0; display: flex; flex: none; justify-content: flex-end; gap: 8px; margin: 16px -24px -24px; padding: 12px 24px; background: var(--ui-surface); border-top: 1px solid var(--ui-line); box-shadow: none; }
 .member-stack-list { display: grid; max-height: 320px; gap: 12px; overflow: auto; padding: 4px; }
 .member-stack-list .member-name { min-height: 36px; }
+.team-cell-empty { color: var(--ui-ink-muted); }
+.team-cell-trigger { position: relative; display: flex; width: 100%; min-width: 0; align-items: center; gap: 6px; overflow: hidden; cursor: default; }
+.team-cell-tag { display: inline-flex; height: 24px; flex: 0 0 auto; align-items: center; padding: 0 8px; color: var(--ui-ink); background: var(--ui-surface-control); border-radius: 6px; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.team-cell-tag.is-truncate { min-width: 0; flex: 0 1 auto; display: block; overflow: hidden; line-height: 24px; text-overflow: ellipsis; }
+.team-cell-more { display: inline-flex; min-width: 28px; height: 24px; flex: 0 0 auto; align-items: center; justify-content: center; padding: 0 7px; color: var(--ui-ink-secondary); background: var(--ui-surface-control); border-radius: 999px; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.team-cell-measure { position: absolute; top: 0; left: 0; display: flex; height: 0; align-items: center; gap: 6px; overflow: hidden; pointer-events: none; visibility: hidden; white-space: nowrap; }
+.team-stack-popper.el-popover.el-popper { padding: 8px 4px 8px 8px; border-radius: 12px; }
+.team-stack-popper .el-scrollbar__bar.is-vertical { width: 6px; right: 2px; }
+.team-stack-popper .el-scrollbar__thumb { background-color: rgba(15, 23, 42, 0.24); border-radius: 999px; }
+.team-stack-popper .el-scrollbar__thumb:hover { background-color: rgba(15, 23, 42, 0.4); }
+.team-stack-list { display: flex; flex-direction: column; gap: 6px; padding-right: 10px; }
+.team-stack-item { display: flex; min-height: 36px; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 8px; transition: background-color 140ms ease; }
+.team-stack-item:hover { background: var(--ui-canvas); }
+.team-stack-avatar { display: grid; width: 28px; height: 28px; flex: 0 0 auto; place-items: center; color: #fff; border-radius: 7px; font-size: 12px; font-style: normal; font-weight: 600; }
+.team-stack-name { min-width: 0; flex: 1; color: var(--ui-ink); font-size: 13px; font-weight: 500; line-height: 18px; word-break: break-word; }
 .team-select-control { width: 100%; }
 .team-select-tag i, .team-select-option i { display: grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; color: var(--ui-ink); background: var(--ui-surface-control); border-radius: 6px; font-size: 11px; font-style: normal; font-weight: 500; line-height: 1; }
 .team-select-option { display: flex; min-height: 36px; align-items: center; gap: 10px; }

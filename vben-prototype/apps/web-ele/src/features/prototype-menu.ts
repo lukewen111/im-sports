@@ -15,7 +15,7 @@ export function buildPrototypeMenus(access: ReturnType<typeof usePrototypeAccess
           {
             children: [
               ...(p.reports ? [{ name: '概览', path: '/reports/overview' }] : []),
-              ...(p.reportsService ? [{ name: '客服', path: '/reports/service' }] : []),
+              ...(p.reportsService ? [{ name: '客服表现', path: '/reports/service' }] : []),
               ...(p.reportsAgentActivity ? [{ name: '客服活动', path: '/reports/agent-activity' }] : []),
               ...(p.reportsCsat ? [{ name: '客户满意度', path: '/reports/csat' }] : []),
             ],

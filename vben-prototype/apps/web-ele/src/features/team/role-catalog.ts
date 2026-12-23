@@ -79,7 +79,7 @@ export const roleName = (id: string) => findRole(id)?.name || id;
 export const scopeRank = (scope: DataScope) => ({ none: 0, self: 1, team: 2, all: 3 })[scope];
 export const permissionLabels = {
   pending: '待分配', takeover: '接管会话', transfer: '转接会话', end: '结束会话', recall: '回聊',
-  teams: '团队管理', humans: '人类成员', ai: 'AI 成员', channels: '渠道', settings: '聊天与接待', settingsData: '数据设置', reports: '报告概览', reportsService: '报告客服', reportsAgentActivity: '报告客服活动', reportsCsat: '报告客户满意度', campaigns: '活动',
+  teams: '团队管理', humans: '人类成员', ai: 'AI 成员', channels: '渠道', settings: '聊天与接待', settingsData: '数据设置', reports: '报告概览', reportsService: '报告客服表现', reportsAgentActivity: '报告客服活动', reportsCsat: '报告客户满意度', campaigns: '活动',
 } as const;
 export type BooleanPermission = keyof typeof permissionLabels;
 export function changePermission(p: RolePermissions, key: BooleanPermission | 'assigned' | 'customers', value: boolean | DataScope) {
