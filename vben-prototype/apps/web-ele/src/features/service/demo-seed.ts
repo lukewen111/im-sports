@@ -6,6 +6,7 @@ import type {
   DemoCustomer,
   DemoMessage,
   DemoSession,
+  SessionEndKind,
   SessionStatus,
   SystemEventType,
 } from './demo-store';
@@ -62,9 +63,11 @@ const dateInYear = (yearOffset: number, month: number, day: number, hour: number
  * -------------------------------------------------------------------------- */
 interface TextStep {
   attachment?: DemoMessage['attachment'];
+  autoMessage?: boolean;
   content: string;
   failed?: boolean;
   gap: number;
+  hasSeconds?: boolean;
   id?: string;
   kind?: DemoMessage['kind'];
   language?: string;
@@ -95,7 +98,7 @@ const aiStep = (gap: number, content: string, extra: Partial<TextStep> = {}): Te
 const systemStep = (gap: number, type: SystemEventType, content: string, extra: Partial<DemoMessage> = {}): SystemStep => ({
   content, extra, gap, type,
 });
-const endedStep = (gap = 2): SystemStep => systemStep(gap, 'ended', '会话结束');
+const endedStep = (gap = 2, extra: Partial<DemoMessage> = {}): SystemStep => systemStep(gap, 'ended', '会话结束', extra);
 const pendingStep = (gap = 0): SystemStep => systemStep(gap, 'pending', '进入待分配');
 const reassignedStep = (gap: number, memberId: string, memberName: string): SystemStep => systemStep(
   gap, 'assigned', `已分配给 ${memberName}`, { senderId: memberId, senderName: memberName },
@@ -273,7 +276,9 @@ const buildMessage = (sessionId: string, step: TextStep, sentAt: string, index: 
     : undefined;
   return {
     attachment: step.attachment,
+    autoMessage: step.autoMessage,
     content,
+    hasSeconds: step.hasSeconds,
     id: step.id || `${sessionId}-m${index}`,
     kind,
     originalLanguage: language,
@@ -334,17 +339,22 @@ interface SessionSeedInput {
   channelId: string;
   channelType: ChannelType;
   customerId: string;
+  endedByKind?: SessionEndKind;
+  endedByName?: string;
   endedReason?: string;
+  endedTimeoutLabel?: string;
   everAssigned?: boolean;
   finalAgo: number;
   id: string;
   participants?: string[];
+  readAtByAccount?: Record<string, string>;
   spanMinutes: number;
   startUrl?: string;
   status: SessionStatus;
   steps: DialogStep[];
   teamId: string;
   unread?: number;
+  unreadSeedExtraByAccount?: Record<string, number>;
 }
 
 const defaultStartUrl = (channelType: ChannelType, customerId: string) => {
@@ -357,8 +367,35 @@ const defaultStartUrl = (channelType: ChannelType, customerId: string) => {
 const buildSession = (input: SessionSeedInput): DemoSession => {
   const dialog = buildDialog(input.id, input.finalAgo, input.spanMinutes, input.steps, input.actor || {});
   const customer = seedCustomers.find((item) => item.id === input.customerId);
+  const endedKind: SessionEndKind | undefined = input.status === 'ended'
+    ? (input.endedByKind || (input.endedReason?.includes('超时') ? 'timeout' : input.endedReason === '重复会话合并' ? 'other' : 'manual'))
+    : undefined;
+  const endedByName = endedKind === 'manual' ? (input.endedByName || input.actor?.agentName || '苏菲') : undefined;
+  const endedTimeoutLabel = endedKind === 'timeout' ? (input.endedTimeoutLabel || '12分钟') : undefined;
+  if (input.status === 'ended') {
+    const endEvent = [...dialog.messages].reverse().find((msg) => msg.eventType === 'ended');
+    if (endEvent) {
+      endEvent.endedByKind = endEvent.endedByKind ?? endedKind;
+      endEvent.endedByName = endEvent.endedByName ?? endedByName;
+      endEvent.endedTimeoutLabel = endEvent.endedTimeoutLabel ?? endedTimeoutLabel;
+    }
+  }
+  const customerMessages = dialog.messages.filter((msg) => msg.role === 'customer' && msg.success && msg.kind !== 'unsupported' && !msg.recalled);
+  const unreadSeed = input.unread ?? 0;
+  let readAtByAccount = input.readAtByAccount ? { ...input.readAtByAccount } : undefined;
+  if (!readAtByAccount && input.status !== 'ended') {
+    if (unreadSeed <= 0) {
+      const latestMs = customerMessages.reduce((max, msg) => Math.max(max, Date.parse(msg.sentAt) || 0), Date.parse(dialog.lastMessageAt) || 0);
+      readAtByAccount = { 'member-owner': new Date(latestMs).toISOString() };
+    } else if (customerMessages.length > unreadSeed) {
+      const readIdx = customerMessages.length - unreadSeed - 1;
+      const readMsg = customerMessages[readIdx];
+      if (readMsg) readAtByAccount = { 'member-owner': readMsg.sentAt };
+    }
+  }
   return {
     accessInfo: customer?.accessInfo ? { ...customer.accessInfo } : undefined,
+    assignedAt: input.assignee ? dialog.createdAt : undefined,
     assigneeId: input.assignee?.id,
     assigneeKind: input.assignee?.kind,
     channelId: input.channelId,
@@ -366,7 +403,10 @@ const buildSession = (input: SessionSeedInput): DemoSession => {
     createdAt: dialog.createdAt,
     customerId: input.customerId,
     endedAt: dialog.endedAt,
+    endedByKind: endedKind,
+    endedByName,
     endedReason: input.endedReason,
+    endedTimeoutLabel,
     everAssigned: input.everAssigned ?? Boolean(input.assignee),
     firstResponseAt: dialog.firstResponseAt,
     id: input.id,
@@ -374,11 +414,13 @@ const buildSession = (input: SessionSeedInput): DemoSession => {
     originChannelId: input.channelId,
     participants: input.participants ?? (input.assignee ? [input.assignee.id] : []),
     queueEnteredAt: dialog.queueEnteredAt,
+    readAtByAccount,
     startedAt: dialog.createdAt,
     startUrl: input.startUrl ?? defaultStartUrl(input.channelType, input.customerId),
     status: input.status,
     teamId: input.teamId,
-    unread: input.unread ?? 0,
+    unread: unreadSeed,
+    unreadSeedExtraByAccount: input.unreadSeedExtraByAccount,
   };
 };
 
@@ -426,34 +468,6 @@ const rechargeSteps = ({ amount, channel, orderNo, server }: RechargeContext): D
   agentStep(1.1, '核对一致，金额和订单号都对得上。'),
   customerStep(0.5, '👍', { kind: 'emoji' }),
   agentStep(0.6, '到账前别重复下单，避免重复扣款。'),
-];
-
-/* ---------------------- 工单脚本：账号封禁申诉 ---------------------- */
-interface BanContext {
-  reason: string;
-  server: string;
-  uid: string;
-}
-const banAppealSteps = ({ reason, server, uid }: BanContext): DialogStep[] => [
-  customerStep(0.5, '我的号怎么被封了？昨天还在打排位'),
-  agentStep(1, '您好，请提供游戏 ID 和区服，我帮您查封禁记录。'),
-  customerStep(0.6, `ID ${uid}，${server} 的`),
-  agentStep(1.1, '稍等，我查一下。'),
-  agentStep(1, `查到账号在 11 月 2 日因「${reason}」被临时封禁 7 天。`),
-  customerStep(0.5, '我什么都没干啊，是不是误封'),
-  customerStep(0.3, '', { attachment: image(`封禁截图-${uid}.jpg`, 518_204, 'image/jpeg') }),
-  agentStep(1.1, '系统检测到异常登录和第三方插件记录，不是误封。'),
-  customerStep(0.5, '我就用了个加速器，这也算外挂吗'),
-  agentStep(1.1, '加速器类工具会注入客户端进程，按规则属于第三方软件。'),
-  customerStep(0.5, '那我申诉要准备什么'),
-  agentStep(1, '需要本人手持身份证照片、常用设备型号和最近一次登录时间。'),
-  customerStep(0.4, '身份证照片和手机信息都在这了'),
-  customerStep(0.3, '', { attachment: file(`申诉材料-${uid}.zip`, 3_942_118, 'application/zip') }),
-  agentStep(1.2, '材料收到了，我提交申诉工单，预计 3 个工作日内出结果。'),
-  customerStep(0.5, '能不能解封，我这个号充了不少钱'),
-  agentStep(1, '封禁期内的充值无法退还，申诉结果会短信通知。'),
-  customerStep(0.4, '好吧，麻烦尽快'),
-  agentStep(0.8, '已提交工单，有结果我在这里回复您。'),
 ];
 
 /* ---------------------- 工单脚本：活动奖励未发放 ---------------------- */
@@ -975,18 +989,57 @@ const seedSessionList: DemoSession[] = [
     ],
   }),
 
-  /* 已结束：已解决 / 超时未回复 / 重复会话合并 */
+  /* 已结束：同客户（阿哲 customer-10003）3 场连续会话，覆盖超时关闭、手动代关、缺字段兜底、缺秒历史、视频预览与全文本气泡翻译 */
   buildSession({
-    ...TG, actor: SOPHIE, assignee: sophie, customerId: 'customer-10003', endedReason: '客户确认收到处理结果', finalAgo: dayAgo(1, 21, 40),
-    id: 'session-20261103001', participants: ['member-owner', 'member-sophie'], spanMinutes: 70, status: 'ended',
+    ...TG, actor: OWNER, assignee: owner, customerId: 'customer-10003', endedByKind: 'timeout', endedReason: '客户超时未回复',
+    endedTimeoutLabel: '12分钟', finalAgo: dayAgo(4, 15, 20), id: 'session-20261101003', spanMinutes: 45, status: 'ended',
     steps: [
-      ...banAppealSteps({ reason: '检测到透视插件运行记录', server: '区服 1024', uid: '661204' }),
+      customerStep(0.5, '你好，我在 1024 区服登录提示设备异常，需要怎么解除？', { hasSeconds: false }),
+      agentStep(1.2, '您好，请先确认是否更换了新手机或使用了加速器。'),
+      customerStep(0.8, '换了新手机，刚从旧机迁移过来。'),
+      agentStep(1.1, '请按系统短信提示完成一次新设备验证，完成后在这里告诉我即可。'),
+      endedStep(12),
+    ],
+  }),
+  buildSession({
+    ...TG, actor: SOPHIE, assignee: sophie, customerId: 'customer-10003', endedByKind: 'manual', endedByName: '苏菲',
+    endedReason: '客户确认收到处理结果', finalAgo: dayAgo(1, 21, 40),
+    id: 'session-20261103001', participants: ['member-owner', 'member-sophie', 'member-ai-sales'], spanMinutes: 70, status: 'ended',
+    steps: [
+      aiStep(0.1, 'Hello, I am your dedicated customer service representative. How can I assist you today?', {
+        autoMessage: true, language: '英语', senderId: 'member-ai-sales', senderName: '小麦',
+        translation: '您好，我是您的专属客服代表，请问今天有什么可以帮您？',
+      }),
+      customerStep(0.5, 'Hi, my account was suspended for 7 days by mistake. Could you review the gameplay clip?', {
+        language: '英语', translation: '你好，我的账号被误封了 7 天，能帮忙复核一下对局录屏吗？',
+      }),
+      customerStep(0.3, '', { attachment: file('掉线录屏.mp4', 4_820_110, 'video/mp4') }),
+      aiStep(0.8, 'I have logged your appeal ticket and forwarded the clip to a human specialist for review.', {
+        language: '英语', senderId: 'member-ai-sales', senderName: '小麦',
+        translation: '我已登记您的申诉工单，并将录屏转交人工专员复核。',
+      }),
       reassignedStep(1, 'member-sophie', '苏菲'),
-      agentStep(1.1, '申诉工单已由苏菲复核，7 天封禁调整为 3 天，剩余时长会按小时扣减。'),
-      customerStep(0.6, '那就是明天晚上能解封？'),
-      agentStep(1, '是的，解封后首次登录需要重新验证设备。'),
-      customerStep(0.5, '行，能接受，谢谢'),
-      endedStep(),
+      agentStep(1.1, 'We reviewed your clip and reduced the penalty from 7 days to 3 days. The remaining time counts down hourly.', {
+        language: '英语', senderId: 'member-sophie', senderName: '苏菲',
+        translation: '我们已复核您的录屏，将 7 天封禁调整为 3 天，剩余时长会按小时扣减。',
+      }),
+      customerStep(0.6, 'Got it, thanks for checking so quickly!', {
+        language: '英语', translation: '明白了，谢谢这么快帮忙核查！',
+      }),
+      agentStep(0.6, "Thank you for your inquiry. We hope we've been helpful. Have a great day!", {
+        autoMessage: true, language: '英语', senderId: 'member-sophie', senderName: '苏菲',
+        translation: '感谢您的咨询，希望能帮到您，祝您有愉快的一天！',
+      }),
+      endedStep(0.5),
+    ],
+  }),
+  buildSession({
+    ...TG, actor: SOPHIE, assignee: sophie, customerId: 'customer-10003', endedByKind: 'other', endedReason: '系统归档',
+    finalAgo: dayAgo(0, 9, 15), id: 'session-20261104099', spanMinutes: 20, status: 'ended',
+    steps: [
+      customerStep(0.5, '刚刚按你们说的重新验证设备，已经顺利登进去了！'),
+      agentStep(0.9, '太好了，后续游戏内有任何问题随时再联系我们。'),
+      endedStep(0.5),
     ],
   }),
   buildSession({
@@ -1114,15 +1167,16 @@ const seedSessionList: DemoSession[] = [
   }),
   buildSession({
     ...MSG_SUPPORT, actor: OWNER, assignee: owner, customerId: 'customer-10024', finalAgo: 8,
-    id: 'session-20261130024', spanMinutes: 30, status: 'active', unread: 1, steps: [
+    id: 'session-20261130024', spanMinutes: 30, status: 'active', unread: 2, unreadSeedExtraByAccount: { 'member-owner': 100 }, steps: [
       customerStep(0.5, '售后主页发的消息能看到吗'),
       agentStep(1.1, '可以，这条会话直接进入工作台。'),
       customerStep(0.5, '好的，那我在这里等回复'),
+      customerStep(0.2, '顺便再确认一下退款进度单号'),
     ],
   }),
   buildSession({
     ...MSG_SEA, actor: OWNER, assignee: owner, customerId: 'customer-10025', finalAgo: 15,
-    id: 'session-20261130025', spanMinutes: 50, status: 'active', steps: [
+    id: 'session-20261130025', spanMinutes: 50, status: 'active', unread: 0, steps: [
       customerStep(0.5, '主页停用后还能联系你们吗'),
       agentStep(1.2, '已有会话仍可正常收发，只是暂停接收新的私信。'),
       customerStep(0.5, '明白了，那我先把问题发完'),
@@ -1153,7 +1207,7 @@ const seedSessionList: DemoSession[] = [
   }),
   buildSession({
     ...MSG_OFFICIAL, customerId: 'customer-10027', finalAgo: 12,
-    id: 'session-20261130026', spanMinutes: 25, status: 'pending', steps: [
+    id: 'session-20261130026', spanMinutes: 25, status: 'pending', unread: 1, steps: [
       customerStep(0.5, '请问有人吗？主页活动奖品还没收到'),
       pendingStep(0.2),
     ],
@@ -1162,12 +1216,13 @@ const seedSessionList: DemoSession[] = [
   /* Telegram 多实例：另一 Bot 实例的接待中会话，渠道分组内合并统计 */
   buildSession({
     ...TG_SALES, actor: CHENYI, assignee: chenyi, customerId: 'customer-10029', finalAgo: 14,
-    id: 'session-20261130028', spanMinutes: 38, status: 'active', steps: [
+    id: 'session-20261130028', spanMinutes: 38, status: 'active', unread: 2, steps: [
       customerStep(0.5, '新活动的礼包在 TG 这边也能领吗？'),
       agentStep(1.2, '您好，可以，TG 售前和官网用的是同一套活动。'),
       customerStep(0.6, '那我把区服和角色 ID 发这里就行？'),
       agentStep(1, '是的，发我区服和角色 ID，我这边帮您登记。'),
       customerStep(0.4, '区服 1008，ID 552019'),
+      customerStep(0.2, '请问多久可以发放到邮箱？'),
     ],
   }),
 ];
@@ -1212,6 +1267,12 @@ const foreignTranslations: Array<[string, string]> = [
   ['ID 88210453, nickname NightOwl.', 'ID 88210453，昵称 NightOwl。'],
   ['Thanks, appreciate it.', '谢谢，辛苦了。'],
   ['Screenshot attached.', '截图附上了。'],
+  ['Hello, I am your dedicated customer service representative. How can I assist you today?', '您好，我是您的专属客服代表，请问今天有什么可以帮您？'],
+  ['Hi, my account was suspended for 7 days by mistake. Could you review the gameplay clip?', '你好，我的账号被误封了 7 天，能帮忙复核一下对局录屏吗？'],
+  ['I have logged your appeal ticket and forwarded the clip to a human specialist for review.', '我已登记您的申诉工单，并将录屏转交人工专员复核。'],
+  ['We reviewed your clip and reduced the penalty from 7 days to 3 days. The remaining time counts down hourly.', '我们已复核您的录屏，将 7 天封禁调整为 3 天，剩余时长会按小时扣减。'],
+  ['Got it, thanks for checking so quickly!', '明白了，谢谢这么快帮忙核查！'],
+  ["Thank you for your inquiry. We hope we've been helpful. Have a great day!", '感谢您的咨询，希望能帮到您，祝您有愉快的一天！'],
 ];
 
 export const seedSessions = (): DemoSession[] => structuredClone(seedSessionList);

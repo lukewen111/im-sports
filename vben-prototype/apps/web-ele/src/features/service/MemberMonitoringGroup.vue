@@ -16,10 +16,12 @@ import { formatOnlineDuration, onlineDurationMs } from './monitoring-metrics';
 export interface MemberMonitoringRow {
   member: TeamMember;
   count: string;
+  unreadSessions: number;
   firstResponse: string;
   responseStatus?: string;
 }
 const props = defineProps<{
+  allUnreadSessions: number;
   expanded: boolean;
   group: MemberGroup;
   hovered: string;
@@ -66,7 +68,8 @@ watch([() => props.expanded, () => props.rows.map(row => row.member.id).join(','
     </button>
     <div v-if="expanded && rows.length > 0" class="member-children">
       <button v-if="rows.length > 2" type="button" class="member-row member-child" data-member-all :class="{ active: selected && memberId === '' }" :aria-label="$t('monitoring.all')" :aria-pressed="selected && memberId === ''" @click="select('')">
-        <span class="member-name">{{ $t('monitoring.all') }}</span><b class="member-count">{{ total }}</b>
+        <span class="member-name">{{ $t('monitoring.all') }}</span>
+        <b class="member-count" :class="{ 'is-unread': allUnreadSessions > 0 }">{{ allUnreadSessions > 0 ? allUnreadSessions : total }}</b>
       </button>
       <ElTooltip v-for="row in rows" :key="row.member.id" :visible="hovered === row.member.id" placement="right" effect="dark" :offset="12" :enterable="false" :show-arrow="true" popper-class="member-monitoring-tooltip" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['left', 'right-start', 'right-end'] } }, { name: 'preventOverflow', options: { padding: 8 } }] }">
         <template #content>
@@ -83,7 +86,7 @@ watch([() => props.expanded, () => props.rows.map(row => row.member.id).join(','
           <span class="monitor-avatar" :style="{ backgroundColor: avatarColor(row.member.id) }"><img v-if="row.member.avatar" :src="row.member.avatar" alt="" /><template v-else>{{ avatarText(row.member.name, row.member.account) }}</template><i :class="{ online: row.member.online }"></i></span>
           <span class="member-name">{{ row.member.name }}</span>
           <QIcon v-if="row.member.kind === 'ai' && row.member.exception" class="member-exception" style="color: #d97706" name="exclamation" :size="12" :aria-label="$t(`monitoring.${row.member.exception}`)" />
-          <b class="member-count">{{ row.count }}</b>
+          <b class="member-count" :class="{ 'is-unread': row.unreadSessions > 0 }">{{ row.unreadSessions > 0 ? row.unreadSessions : row.count }}</b>
         </button>
       </ElTooltip>
     </div>
@@ -100,11 +103,12 @@ watch([() => props.expanded, () => props.rows.map(row => row.member.id).join(','
 .member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-children { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .member-child { padding-left: 26px; gap: 6px; }
-.member-count { font-size: 11px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.member-count { font-size: 11px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.member-count.is-unread { display: inline-flex; min-width: 18px; height: 18px; padding: 0 5px; align-items: center; justify-content: center; color: #fff; background: #ca0005; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; }
 .monitor-avatar { position: relative; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: #fff; font-size: 11px; border-radius: 50%; }
 .monitor-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-.monitor-avatar i { position: absolute; z-index: 1; right: -2px; bottom: -2px; box-sizing: border-box; width: 9px; height: 9px; background: #b7b7bc; border: 1px solid #fff; border-radius: 50%; }
-.monitor-avatar i.online { background: #24b47e; }
+.monitor-avatar i { position: absolute; z-index: 1; right: -2px; bottom: -2px; box-sizing: border-box; width: 9px; height: 9px; background: #dc2626; border: 1px solid #fff; border-radius: 50%; }
+.monitor-avatar i.online { background: #1e9e5b; }
 .group-title:disabled { cursor: default; background: transparent; }
 .monitoring-tooltip-content { display: grid; gap: 9px; width: 196px; max-width: calc(100vw - 40px); padding: 0; color: #fff; font-size: 13px; line-height: 20px; }
 .monitoring-tooltip-content strong { overflow-wrap: anywhere; font-size: 15px; font-weight: 600; }

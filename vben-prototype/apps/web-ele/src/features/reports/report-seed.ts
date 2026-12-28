@@ -2,6 +2,7 @@ import type { DemoSession } from '#/features/service/demo-store';
 
 import { DEFAULT_TEAM_ID } from '#/features/team/team-constants';
 import { addDays, formatZonedDate, startOfZonedDay } from '#/utils/report-time';
+import { LEGACY_UNMAPPED_CHANNEL_ID, REPORT_SEED_CHANNEL_POOL } from './report-channel';
 
 const HOUR_MS = 3_600_000;
 
@@ -40,9 +41,10 @@ let cached: { history: ReportHistory; key: string } | undefined;
  * 生成最近 365 天的确定性历史会话，用于支撑近 7 天／近 30 天／自定义长周期的趋势展示。
  * 超过 180 天缺少成员归属、超过 300 天缺少创建时团队，用于演示「历史数据不可用」。
  */
-export function reportHistory(now: number, offset: number): ReportHistory {
+export function reportHistory(now: number, offset: number, availableChannelIds?: string[]): ReportHistory {
   const todayStart = startOfZonedDay(now, offset);
-  const key = `${formatZonedDate(now, offset)}:${offset}`;
+  const channelPool = availableChannelIds && availableChannelIds.length > 0 ? availableChannelIds : REPORT_SEED_CHANNEL_POOL;
+  const key = `${formatZonedDate(now, offset)}:${offset}:${channelPool.join(',')}`;
   if (cached?.key === key) return cached.history;
 
   const sessions: DemoSession[] = [];
@@ -73,9 +75,11 @@ export function reportHistory(now: number, offset: number): ReportHistory {
         if (random() < 0.06) participants.push(FORMER_MEMBER_ID);
       }
 
+      const channelId = random() < 0.04 ? LEGACY_UNMAPPED_CHANNEL_ID : pick(channelPool, random);
+
       sessions.push({
         assigneeKind,
-        channelId: 'report-seed-channel',
+        channelId,
         createdAt: new Date(createdAt).toISOString(),
         customerId: `report-customer-${daysAgo}-${index}`,
         endedAt: new Date(createdAt + 40 * 60_000).toISOString(),

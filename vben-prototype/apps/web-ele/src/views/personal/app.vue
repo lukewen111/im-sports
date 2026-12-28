@@ -152,8 +152,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
         <h1 class="head-title"><QIcon name="user" :size="20" />{{ t.title }}</h1>
         <p>{{ t.subtitle }}</p>
       </div>
-      <span class="ui-tag head-status" :class="online ? 'is-soft is-success' : 'is-neutral'">
-        <i class="ui-tag__dot" :class="online ? 'is-success' : 'is-muted'"></i>
+      <span class="ui-tag head-status" :class="online ? 'is-soft is-success' : 'is-soft is-danger'">
+        <i class="ui-tag__dot" :class="online ? 'is-success' : 'is-danger'"></i>
         {{ online ? t.online : t.offline }}
       </span>
     </header>
@@ -427,13 +427,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .status-orb {
   width: 10px;
   height: 10px;
-  background: #8c8c8e;
+  background: #dc2626;
   border-radius: 50%;
-  box-shadow: 0 0 0 4px rgb(140 140 142 / 12%);
+  box-shadow: 0 0 0 4px rgb(220 38 38 / 12%);
 }
 
 .status-hero.is-online .status-orb {
-  background: #2da44e;
+  background: #1e9e5b;
   box-shadow: 0 0 0 4px rgb(30 158 91 / 12%);
 }
 

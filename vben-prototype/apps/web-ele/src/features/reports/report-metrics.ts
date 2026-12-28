@@ -1,6 +1,6 @@
 import type { DemoSession } from '#/features/service/demo-store';
 import type { TeamMember } from '#/features/team/team-store';
-import type { ReportGranularity, ReportRangeMode, TimeBucket } from '#/utils/report-time';
+import type { ReportGranularity, ReportRange, ReportRangeMode, TimeBucket } from '#/utils/report-time';
 
 import { reportHistory } from './report-seed';
 import { bucketKey, buildTimeBuckets, resolveReportRange } from '#/utils/report-time';
@@ -18,6 +18,8 @@ export interface RealtimeSnapshot {
 
 export interface TrendFilters {
   aiIds: string[];
+  availableChannelIds?: string[];
+  channelIds?: string[];
   customEnd?: string;
   customStart?: string;
   humanIds: string[];
@@ -33,6 +35,7 @@ export interface TrendBucket extends TimeBucket {
 export interface TrendResult {
   buckets: TrendBucket[];
   granularity: ReportGranularity;
+  range: ReportRange;
   total: number | null;
   /** 是否存在历史数据不可用的时间桶 */
   unavailable: boolean;
@@ -74,10 +77,12 @@ export function buildTrendSessions(sessions: DemoSession[], filters: TrendFilter
   const range = resolveReportRange(filters.mode, offset, now, filters.customStart, filters.customEnd);
   if (!range) return undefined;
 
-  const history = reportHistory(now, offset);
+  const history = reportHistory(now, offset, filters.availableChannelIds);
   const teamIds = new Set(filters.teamIds);
+  const channelIds = new Set(filters.channelIds ?? []);
   const participantIds = new Set([...filters.humanIds, ...filters.aiIds]);
   const filterByTeam = teamIds.size > 0;
+  const filterByChannel = channelIds.size > 0;
   const filterByParticipant = participantIds.size > 0;
 
   const counts = new Map<number, number>();
@@ -88,6 +93,7 @@ export function buildTrendSessions(sessions: DemoSession[], filters: TrendFilter
     const createdAt = +new Date(session.createdAt);
     if (createdAt < range.start || createdAt > range.end) continue;
     if (filterByTeam && !teamIds.has(session.teamId)) continue;
+    if (filterByChannel && !channelIds.has(session.originChannelId || session.channelId)) continue;
     if (filterByParticipant && !session.participants.some((id) => participantIds.has(id))) continue;
     seen.add(session.id);
     const key = bucketKey(createdAt, range.granularity, offset);
@@ -105,6 +111,7 @@ export function buildTrendSessions(sessions: DemoSession[], filters: TrendFilter
   return {
     buckets,
     granularity: range.granularity,
+    range,
     total: unavailable ? null : buckets.reduce((sum, bucket) => sum + (bucket.count ?? 0), 0),
     unavailable,
   };

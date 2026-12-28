@@ -1,5 +1,6 @@
 import { DEFAULT_TEAM_ID } from '#/features/team/team-constants';
 import { addDays, formatZonedDate, startOfZonedDay } from '#/utils/report-time';
+import { LEGACY_UNMAPPED_CHANNEL_ID, REPORT_SEED_CHANNEL_POOL } from './report-channel';
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -21,6 +22,8 @@ export const FORMER_SERVICE_MEMBER = {
 export interface ServiceSessionSeed {
   /** 接待段开始时间 */
   at: number;
+  /** 所属渠道实例 ID（含历史已删除或未映射旧来源） */
+  channelId: string;
   /** 接待段结束时间 */
   endAt: number;
   firstResponseSeconds: number | null;
@@ -74,7 +77,7 @@ function mulberry32(seed: number) {
 
 let cached: { key: string; seed: ServiceReportSeed } | undefined;
 
-function buildDay(member: SeedMember, dayStart: number, daysAgo: number, now: number): ServiceMemberDay | undefined {
+function buildDay(member: SeedMember, dayStart: number, daysAgo: number, now: number, channelPool: string[]): ServiceMemberDay | undefined {
   if (member.joinedDaysAgo !== undefined && daysAgo > member.joinedDaysAgo) return undefined;
   if (member.deletedAtDaysAgo !== undefined && daysAgo < member.deletedAtDaysAgo) return undefined;
 
@@ -115,8 +118,13 @@ function buildDay(member: SeedMember, dayStart: number, daysAgo: number, now: nu
       firstResponseSeconds = null;
     }
 
+    const channelId = random() < 0.04
+      ? LEGACY_UNMAPPED_CHANNEL_ID
+      : (channelPool[Math.floor(random() * channelPool.length)] ?? channelPool[0]!);
+
     sessions.push({
       at,
+      channelId,
       endAt,
       firstResponseSeconds: replied ? firstResponseSeconds : null,
       id: `service-${member.id}-${daysAgo}-${index}`,
@@ -137,9 +145,10 @@ function buildDay(member: SeedMember, dayStart: number, daysAgo: number, now: nu
  * 生成最近 365 天各成员的接待明细，作为「报告 → 客服」的确定性数据源。
  * 与会话 Store 相互独立，成员维度 180 天、团队维度 300 天以外标记为不可用。
  */
-export function serviceReportSeed(now: number, offset: number): ServiceReportSeed {
+export function serviceReportSeed(now: number, offset: number, availableChannelIds?: string[]): ServiceReportSeed {
   const todayStart = startOfZonedDay(now, offset);
-  const key = `${formatZonedDate(now, offset)}:${offset}`;
+  const channelPool = availableChannelIds && availableChannelIds.length > 0 ? availableChannelIds : REPORT_SEED_CHANNEL_POOL;
+  const key = `${formatZonedDate(now, offset)}:${offset}:${channelPool.join(',')}`;
   if (cached?.key === key) return cached.seed;
 
   const days: ServiceMemberDay[] = [];
@@ -149,7 +158,7 @@ export function serviceReportSeed(now: number, offset: number): ServiceReportSee
     const dayRecords: ServiceMemberDay[] = [];
 
     for (const member of seedMembers) {
-      const record = buildDay(member, dayStart, daysAgo, now);
+      const record = buildDay(member, dayStart, daysAgo, now, channelPool);
       if (record) dayRecords.push(record);
     }
 
@@ -159,7 +168,10 @@ export function serviceReportSeed(now: number, offset: number): ServiceReportSee
     const receiver = dayRecords[1];
     const source = donor?.sessions[0];
     const target = receiver?.sessions[0];
-    if (source && target && sharedRandom() < 0.55) target.id = source.id;
+    if (source && target && sharedRandom() < 0.55) {
+      target.id = source.id;
+      target.channelId = source.channelId;
+    }
 
     days.push(...dayRecords);
   }

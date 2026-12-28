@@ -113,7 +113,7 @@
 .online { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-ink-secondary); font-size: 12px; white-space: nowrap; }
 .online .status-dot { width: 6px; height: 6px; flex: 0 0 auto; background: var(--ui-success); border-radius: 50%; }
 .online.off { color: var(--ui-ink-secondary); }
-.online.off .status-dot { background: var(--ui-danger); }
+.online.off .status-dot { background: #dc2626; }
 .status-action { width: 24px; height: 24px; margin-left: 2px; padding: 0; color: var(--ui-ink); background: transparent; border: 0; border-radius: 4px; cursor: pointer; font-size: 16px; }
 .status-action:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 2px; }
 .status-action:disabled { color: var(--ui-ink-muted); cursor: not-allowed; }

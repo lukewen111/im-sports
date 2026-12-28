@@ -3,7 +3,7 @@ import type { ServiceReportResult, ServiceRow } from '#/features/reports/service
 
 import { computed, ref } from 'vue';
 
-import { ElTable, ElTableColumn } from 'element-plus';
+import { ElButton, ElTable, ElTableColumn } from 'element-plus';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
 import {
@@ -15,7 +15,15 @@ import { resolveProfileIdentity } from '#/views/personal/profile-identity';
 
 type SortKey = 'accepted' | 'chat' | 'efficiency' | 'firstResponse' | 'received' | 'replied';
 
-const props = defineProps<{ report?: ServiceReportResult }>();
+const props = defineProps<{
+  exportDisabled?: boolean;
+  exporting?: boolean;
+  report?: ServiceReportResult;
+}>();
+
+const emit = defineEmits<{
+  exportCsv: [rows: ServiceRow[]];
+}>();
 
 const sortKey = ref<SortKey>('received');
 const sortOrder = ref<'asc' | 'desc'>('desc');
@@ -77,12 +85,23 @@ const emptyText = computed(() => props.report ? '暂无客服数据' : '请选�
         <h2 class="ui-card-title">客服明细</h2>
         <span class="service-table-count">{{ sortedRows.length }} 位成员</span>
       </div>
-      <span v-if="report?.memberHistoryIncomplete" class="service-table-note is-warning">
-        所选时间超过 180 天，成员维度数据不可用
-      </span>
-      <span v-else-if="report?.teamHistoryIncomplete" class="service-table-note">
-        团队归属历史超过 300 天，已按当前成员统计
-      </span>
+      <div class="service-table-actions">
+        <span v-if="report?.memberHistoryIncomplete" class="service-table-note is-warning">
+          所选时间超过 180 天，成员维度数据不可用
+        </span>
+        <span v-else-if="report?.teamHistoryIncomplete" class="service-table-note">
+          团队归属历史超过 300 天，已按当前成员统计
+        </span>
+        <ElButton
+          type="primary"
+          :disabled="exportDisabled"
+          :loading="exporting"
+          @click="emit('exportCsv', sortedRows)"
+        >
+          <QIcon name="arrow-up-bracket" :size="15" />
+          <span class="btn-label">导出 CSV</span>
+        </ElButton>
+      </div>
     </header>
 
     <ElTable
@@ -198,7 +217,8 @@ const emptyText = computed(() => props.report ? '暂无客服数据' : '请选�
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 16px;
 }
 
@@ -208,13 +228,23 @@ const emptyText = computed(() => props.report ? '暂无客服数据' : '请选�
   align-items: baseline;
 }
 
+.service-table-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.btn-label {
+  margin-left: 5px;
+}
+
 .service-table-count {
   font-size: 12px;
   color: var(--ui-ink-muted);
 }
 
 .service-table-note {
-  margin-left: auto;
   font-size: 12px;
   color: var(--ui-ink-muted);
 }

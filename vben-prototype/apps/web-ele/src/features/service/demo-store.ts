@@ -57,11 +57,20 @@ export interface DemoLocation {
   title: string;
 }
 
+export type SessionEndKind = 'manual' | 'other' | 'timeout';
+
 export interface DemoMessage {
   attachment?: DemoAttachment;
+  /** 欢迎语、结束语及其他自动消息气泡：按气泡展示（已结束可翻译），不触发/停止等待计时与首响 */
+  autoMessage?: boolean;
   content: string;
   endedAt?: string;
+  endedByKind?: SessionEndKind;
+  endedByName?: string;
+  endedTimeoutLabel?: string;
   eventType?: SystemEventType;
+  /** false 表示缺秒历史消息，展示时保留 HH:mm 原精度 */
+  hasSeconds?: boolean;
   id: string;
   kind?: MessageKind;
   location?: DemoLocation;
@@ -111,6 +120,8 @@ export interface DemoCustomer {
 
 export interface DemoSession {
   accessInfo?: DemoAccessInfo;
+  /** 最近一次成功分配或接管时刻 */
+  assignedAt?: string;
   assigneeId?: string;
   assigneeKind?: 'ai' | 'human';
   channelId: string;
@@ -118,7 +129,10 @@ export interface DemoSession {
   createdAt: string;
   customerId: string;
   endedAt?: string;
+  endedByKind?: SessionEndKind;
+  endedByName?: string;
   endedReason?: string;
+  endedTimeoutLabel?: string;
   everAssigned?: boolean;
   firstResponseAt?: string;
   id: string;
@@ -127,11 +141,19 @@ export interface DemoSession {
   originChannelId?: string;
   participants: string[];
   queueEnteredAt?: string;
+  /** 按查看账号独立记录的已读截止时刻（ISO） */
+  readAtByAccount?: Record<string, string>;
   startedAt?: string;
   startUrl?: string;
   status: SessionStatus;
   teamId: string;
   unread: number;
+  /** 存量会话缺少个人已读记录时的未读统计下限（PRD 3.2.4 上线生效时刻） */
+  unreadFloorByAccount?: Record<string, string>;
+  /** 仅用于前端 Demo 演示 99+ 未读红标，打开会话后立即清零 */
+  unreadSeedExtraByAccount?: Record<string, number>;
+  /** 接待中等待当前接待人回复的起算时刻（ISO） */
+  waitingReplySince?: string;
 }
 
 export type AutoMessageKey = 'assign' | 'close' | 'closing' | 'timeout' | 'welcome';
@@ -220,8 +242,8 @@ export interface NotificationState extends MemberNotificationSettings {
   lastTrigger?: NotificationTrigger;
 }
 
-// v15 补充 Telegram 跨实例接待中会话，用于渠道分组多实例合并演示。
-const KEY = 'im-support-vben:service-demo-v15';
+// v16 升级体验优化演示种子：支持个人独立未读、等待回复计时、手动/超时结束事件、同客户连续已结束会话及多语种回复翻译。
+const KEY = 'im-support-vben:service-demo-v16';
 const LANGUAGES = ['简体中文', '繁体中文', '英语', '越南语', '泰语', '高棉语', '缅甸语', '老挝语', '西班牙语'];
 const seedAutoMessages = (): AutoMessageSettings => ({
   assign: [{ content: 'Your session has been assigned to a customer service representative who will assist you shortly.', id: 'auto-assign-1', language: '英语' }],
@@ -347,6 +369,57 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
       || channels.deletedChannelSnapshots.find((item) => item.id === session.channelId)?.type
     : undefined;
   const isSystemEvent = (message: DemoMessage) => message.role === 'system' || message.kind === 'system';
+  const isCustomerBusinessMessage = (message: DemoMessage) => message.role === 'customer'
+    && message.success === true
+    && (!message.status || message.status === 'sent')
+    && !isSystemEvent(message)
+    && !message.recalled
+    && message.kind !== 'unsupported';
+  const isAssigneeBusinessReply = (message: DemoMessage, assigneeId?: string) => (message.role === 'agent' || message.role === 'ai')
+    && !message.autoMessage
+    && message.success === true
+    && (!message.status || message.status === 'sent')
+    && !isSystemEvent(message)
+    && (!assigneeId || message.senderId === assigneeId);
+
+  /** 按 PRD 3.2.2 推导或读取当前会话的等待起算时刻（待分配为入队时刻，接待中为等待当前接待人回复起算时刻） */
+  function waitingSinceFor(session: DemoSession): string | undefined {
+    if (session.status === 'ended') return undefined;
+    if (session.status === 'pending') return session.queueEnteredAt || session.createdAt;
+    if (session.waitingReplySince) return session.waitingReplySince;
+    const chronological = session.messages
+      .filter((message) => isCustomerBusinessMessage(message) || isAssigneeBusinessReply(message, session.assigneeId))
+      .toSorted((left, right) => Date.parse(left.sentAt) - Date.parse(right.sentAt));
+    const latest = chronological.at(-1);
+    if (!latest || !isCustomerBusinessMessage(latest)) return undefined;
+    const latestMs = Date.parse(latest.sentAt);
+    const assignedMs = session.assignedAt ? Date.parse(session.assignedAt) : Number.NaN;
+    if (Number.isFinite(assignedMs) && assignedMs > latestMs) return session.assignedAt;
+    return latest.sentAt;
+  }
+
+  /** 按 PRD 3.2.3 & 3.2.4 计算指定账号在该会话的个人未读消息条数（去重、跨分组独立、互不影响） */
+  function unreadCountFor(session: DemoSession, accountId: string): number {
+    if (!accountId || session.status === 'ended') return 0;
+    const readAt = session.readAtByAccount?.[accountId];
+    const floorAt = session.unreadFloorByAccount?.[accountId];
+    const readMs = readAt ? Date.parse(readAt) : Number.NaN;
+    const floorMs = floorAt ? Date.parse(floorAt) : Number.NaN;
+    let cutoff = Number.NEGATIVE_INFINITY;
+    if (Number.isFinite(readMs)) cutoff = Math.max(cutoff, readMs);
+    if (Number.isFinite(floorMs)) cutoff = Math.max(cutoff, floorMs);
+    const seen = new Set<string>();
+    let count = 0;
+    for (const message of session.messages) {
+      if (!isCustomerBusinessMessage(message) || seen.has(message.id)) continue;
+      seen.add(message.id);
+      const sentMs = Date.parse(message.sentAt);
+      if (Number.isFinite(sentMs) && sentMs > cutoff) count += 1;
+    }
+    const extra = session.unreadSeedExtraByAccount?.[accountId] || 0;
+    return count + extra;
+  }
+
   const lastMessage = (session: DemoSession) => [...session.messages].reverse().find((message) => message.success && !isSystemEvent(message));
   const customerSessions = (customerId: string) => sessions.value
     .filter((session) => session.customerId === customerId)
@@ -410,6 +483,8 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     session.assigneeId = undefined;
     session.assigneeKind = undefined;
     session.status = 'pending';
+    session.waitingReplySince = undefined;
+    session.assignedAt = undefined;
     if (!alreadyPending) {
       session.queueEnteredAt = nowIso();
       pushEvent(session, 'pending', '进入待分配');
@@ -425,14 +500,21 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (member.kind === 'human' && !member.teamIds.includes(session.teamId)) return '该成员当前不可接待此会话。';
     if (session.assigneeId === memberId) return '该会话已由该成员接待。';
     const wasAssigned = session.everAssigned === true;
-    recordMonitoringAssignment(session, memberId, nowIso());
+    const assignedAt = nowIso();
+    const lastBiz = session.messages
+      .filter((message) => isCustomerBusinessMessage(message) || isAssigneeBusinessReply(message))
+      .toSorted((left, right) => Date.parse(left.sentAt) - Date.parse(right.sentAt))
+      .at(-1);
+    recordMonitoringAssignment(session, memberId, assignedAt);
     session.assigneeId = memberId;
     session.assigneeKind = member.kind;
     session.status = 'active';
     session.queueEnteredAt = undefined;
+    session.assignedAt = assignedAt;
+    session.waitingReplySince = lastBiz && isCustomerBusinessMessage(lastBiz) ? assignedAt : undefined;
     session.participants = [...new Set([...session.participants, memberId])];
     session.everAssigned = true;
-    if (wasAssigned) pushEvent(session, 'assigned', `已分配给 ${member.name}`, nowIso(), { senderId: member.id, senderName: member.name });
+    if (wasAssigned) pushEvent(session, 'assigned', `已分配给 ${member.name}`, assignedAt, { senderId: member.id, senderName: member.name });
     return undefined;
   }
 
@@ -475,35 +557,60 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     const member = team.memberById(memberId)!;
     const session = check.session;
     const wasAssigned = session.everAssigned === true;
-    recordMonitoringAssignment(session, memberId, nowIso());
+    const assignedAt = nowIso();
+    const lastBiz = session.messages
+      .filter((message) => isCustomerBusinessMessage(message) || isAssigneeBusinessReply(message))
+      .toSorted((left, right) => Date.parse(left.sentAt) - Date.parse(right.sentAt))
+      .at(-1);
+    recordMonitoringAssignment(session, memberId, assignedAt);
     session.assigneeId = memberId;
     session.assigneeKind = 'human';
     session.status = 'active';
     session.queueEnteredAt = undefined;
+    session.assignedAt = assignedAt;
+    session.waitingReplySince = lastBiz && isCustomerBusinessMessage(lastBiz) ? assignedAt : undefined;
     session.participants = [...new Set([...session.participants, memberId])];
     session.everAssigned = true;
     // 首次接管等同首次分配，不写“已分配给”事件；从其他成员手里接管时才记录一条。
-    if (wasAssigned) pushEvent(session, 'assigned', `已分配给 ${member.name}`, nowIso(), { senderId: member.id, senderName: member.name });
+    if (wasAssigned) pushEvent(session, 'assigned', `已分配给 ${member.name}`, assignedAt, { senderId: member.id, senderName: member.name });
     return undefined;
   }
 
-  function end(id: string, reason = '人工结束') {
+  function end(
+    id: string,
+    reasonOrOptions: string | { kind?: SessionEndKind; operatorId?: string; operatorName?: string; reason?: string; timeoutLabel?: string } = '人工结束',
+  ) {
     const session = sessionById(id);
     if (!session) return '会话不存在。';
     if (session.status === 'ended') return '会话已结束。';
     const endedAt = nowIso();
+    const opts = typeof reasonOrOptions === 'string' ? { reason: reasonOrOptions } : reasonOrOptions;
+    const kind: SessionEndKind = opts.kind
+      || (opts.reason === '渠道已删除' ? 'other' : opts.reason?.includes('超时') ? 'timeout' : 'manual');
+    const operatorName = opts.operatorName || (opts.operatorId ? team.memberById(opts.operatorId)?.name : undefined);
+    const timeoutLabel = opts.timeoutLabel || (kind === 'timeout' ? `${reception.value.inactiveCloseMinutes}分钟` : undefined);
     session.status = 'ended';
     session.endedAt = endedAt;
-    session.endedReason = reason;
+    session.endedReason = opts.reason || (kind === 'timeout' ? '客户超时未回复' : '人工结束');
+    session.endedByKind = kind;
+    session.endedByName = kind === 'manual' ? operatorName : undefined;
+    session.endedTimeoutLabel = kind === 'timeout' ? timeoutLabel : undefined;
     session.queueEnteredAt = undefined;
-    pushEvent(session, 'ended', '会话结束', endedAt, { endedAt });
+    session.waitingReplySince = undefined;
+    session.unread = 0;
+    pushEvent(session, 'ended', '会话结束', endedAt, {
+      endedAt,
+      endedByKind: kind,
+      endedByName: session.endedByName,
+      endedTimeoutLabel: session.endedTimeoutLabel,
+    });
     return undefined;
   }
 
   /** 渠道删除时批量结束其下所有未结束会话：写入结束原因与时间，历史展示沿用渠道快照名称。 */
   function endSessionsByChannel(channelId: string, reason = '渠道已删除') {
     const affected = sessions.value.filter((session) => session.channelId === channelId && session.status !== 'ended');
-    affected.forEach((session) => end(session.id, reason));
+    affected.forEach((session) => end(session.id, { kind: 'other', reason }));
     return affected.length;
   }
 
@@ -595,9 +702,21 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
 
   function markRead(sessionId: string, memberId: string) {
     const session = sessionById(sessionId);
-    if (!session || session.assigneeId !== memberId || session.assigneeKind !== 'human') return false;
-    session.unread = 0;
-    consumeNotification(memberId);
+    if (!session || !memberId || session.status === 'ended') return false;
+    const latestCustomerMs = session.messages
+      .filter(isCustomerBusinessMessage)
+      .reduce((max, message) => Math.max(max, Date.parse(message.sentAt) || 0), 0);
+    const watermark = new Date(Math.max(Date.now(), latestCustomerMs)).toISOString();
+    session.readAtByAccount = { ...(session.readAtByAccount || {}), [memberId]: watermark };
+    if (session.unreadSeedExtraByAccount?.[memberId]) {
+      const nextExtra = { ...session.unreadSeedExtraByAccount };
+      delete nextExtra[memberId];
+      session.unreadSeedExtraByAccount = nextExtra;
+    }
+    if (session.assigneeId === memberId && session.assigneeKind === 'human') {
+      session.unread = 0;
+      consumeNotification(memberId);
+    }
     return true;
   }
 
@@ -619,14 +738,16 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     if (!text && !options.attachment) return '请输入消息。';
     const member = team.memberById(memberId);
     const settings = memberTranslationFor(memberId);
+    const sentAt = nowIso();
     session.messages.push({
       attachment: options.attachment, content: text, id: uid('msg'), kind: options.kind || (options.attachment ? (options.attachment.kind === 'video' ? 'video' : 'image') : 'text'),
-      originalLanguage: settings.workLanguage, role: 'agent', senderId: memberId, senderName: member?.name, sentAt: nowIso(), status: 'sent', success: true,
+      originalLanguage: settings.workLanguage, role: 'agent', senderId: memberId, senderName: member?.name, sentAt, status: 'sent', success: true,
     });
     recordMonitoringMessage(session, session.messages.at(-1)!);
-    if (!session.firstResponseAt) session.firstResponseAt = nowIso();
-    session.unread = 0;
-    consumeNotification(memberId);
+    if (!session.firstResponseAt) session.firstResponseAt = sentAt;
+    // 当前接待人成功发送业务回复后隐藏等待回复计时（不替其他查看账号清零未读）
+    session.waitingReplySince = undefined;
+    markRead(session.id, memberId);
     return undefined;
   }
 
@@ -725,6 +846,11 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     // 客户消息先到达、自动分配后才写入消息列表时，从接手时刻起算。
     if (record && !record.startedAt && sentAt < record.assignedAt) record.startedAt = record.assignedAt;
     recordMonitoringMessage(target, target.messages.at(-1)!);
+    if (target.status === 'active') {
+      const currentWaitMs = target.waitingReplySince ? Date.parse(target.waitingReplySince) : Number.NEGATIVE_INFINITY;
+      const incomingMs = Date.parse(sentAt);
+      if (Number.isFinite(incomingMs) && incomingMs >= currentWaitMs) target.waitingReplySince = sentAt;
+    }
     if (target.assigneeKind === 'human') target.unread += 1;
     triggerNotification(target.id);
     return target;
@@ -750,11 +876,12 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   }
 
   return {
-    assign, autoAssign, autoMessages, consumeNotification, customerById, customerSessions, customers, end, endSessionsByChannel, ingestCustomerMessage, isSystemEvent,
+    assign, autoAssign, autoMessages, consumeNotification, customerById, customerSessions, customers, end, endSessionsByChannel, ingestCustomerMessage,
+    isAssigneeBusinessReply, isCustomerBusinessMessage, isSystemEvent,
     lastMessage, markRead, memberNotificationFor, memberNotifications, memberTranslationFor, memberTranslations, messageText,
     notificationState, personal, previewTranslation, reception, recall, recentSessions, send, sessionById, sessionChannel,
     sessionChannelType, sessionInfo, sessions, setAutoMessages, setMemberNotification, setMemberTranslation, setPending, settingsFor, takeover, takeoverCheck,
-    translateMessage, triggerNotification, updateCustomer, savePersonal, visitSummary,
+    translateMessage, triggerNotification, unreadCountFor, updateCustomer, savePersonal, visitSummary, waitingSinceFor,
   };
 });
 

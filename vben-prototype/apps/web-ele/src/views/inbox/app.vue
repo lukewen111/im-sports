@@ -19,7 +19,7 @@ import {
   messengerRecallDeletedText, messengerRecallExpiredText, messengerReplyExpiredText,
 } from '#/features/channels/messenger-rules';
 import { useDemoServiceStore } from '#/features/service/demo-store';
-import { memberCandidates, memberSessions, reconcileMemberSelection } from '#/features/service/member-filter';
+import { memberCandidates, memberSessions, reconcileMemberSelection, resolveSessionAfterFilterChange } from '#/features/service/member-filter';
 import MemberMonitoringGroup from '#/features/service/MemberMonitoringGroup.vue';
 import { aggregateMemberMetrics, formatFirstResponse, formatSessionCount, recordMonitoringMessage } from '#/features/service/monitoring-metrics';
 import { usePrototypeAccess } from '#/features/team/access-store';
@@ -29,7 +29,8 @@ import type { ProfileIdentity } from '../personal/profile-identity';
 import { resolveProfileIdentity } from '../personal/profile-identity';
 import CustomerDetail from '#/features/customer-detail/CustomerDetail.vue';
 import { $t } from '#/locales';
-import { formatChatTime } from '#/utils/chat-time';
+import { formatChatMessageTime, formatChatTime } from '#/utils/chat-time';
+import { timezoneOffsetMinutes } from '#/utils/report-time';
 
 type GroupKey = 'ai' | 'all' | 'colleagues' | 'ended' | 'mine' | 'pending';
 
@@ -75,6 +76,12 @@ const emojiOpen = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const previewMedia = ref<null | { kind: 'image' | 'video'; name?: string; url: string }>(null);
 const previewScale = ref(1);
+const previewVideoRef = ref<HTMLVideoElement>();
+const previewVideoError = ref(false);
+const previewVideoKey = ref(0);
+const scrollTargetToTop = ref(false);
+const switchingEnded = ref(false);
+const viewerOffset = computed(() => timezoneOffsetMinutes(access.current?.timezone));
 
 const EMOJIS = ['😀', '😄', '😊', '🙂', '😉', '😍', '🤝', '👍', '🙏', '🎉', '🔥', '✅', '❤️', '💡', '📦', '🚚', '⏰', '🤔'];
 
@@ -194,7 +201,11 @@ function identityOfMessage(message: DemoMessage) {
   return resolveProfileIdentity({ avatar: member?.avatar, id: message.senderId, name: member?.name || message.senderName });
 }
 function waitLabel(session: DemoSession) {
-  const from = +new Date(session.queueEnteredAt || session.createdAt);
+  if (session.status === 'ended') return '';
+  const since = store.waitingSinceFor(session);
+  if (!since) return '';
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) return '';
   const seconds = Math.max(0, Math.floor((now.value - from) / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
@@ -202,8 +213,14 @@ function waitLabel(session: DemoSession) {
   /* 满 60 分钟只显示小时，向下取整且不带分钟 */
   return `${Math.floor(minutes / 60)}h`;
 }
+function sessionUnread(session: DemoSession) {
+  return store.unreadCountFor(session, access.currentId);
+}
+function formatUnreadBadge(count: number) {
+  return count > 99 ? '99+' : String(count);
+}
 /* Mock 演示：每次进入聊天页重置待分配会话的入队时间，
-   让等待时长同时呈现秒 / 分钟 / 小时三档，秒档每秒可见跳动 */
+   并让一条我的待回复会话呈现秒级实时计时，便于直观验证秒 / 分钟 / 小时三档跳动 */
 function resetPendingQueueClock() {
   const pending = store.sessions
     .filter((session) => session.status === 'pending')
@@ -215,6 +232,10 @@ function resetPendingQueueClock() {
     const seconds = offsets[index] ?? Math.max(6, 8 * 60 - (index - offsets.length) * 37);
     session.queueEnteredAt = new Date(base - seconds * 1000).toISOString();
   });
+  const liveMine = store.sessionById('session-20261130025');
+  if (liveMine && liveMine.status === 'active' && !liveMine.waitingReplySince) {
+    liveMine.waitingReplySince = new Date(base - 14 * 1000).toISOString();
+  }
 }
 resetPendingQueueClock();
 
@@ -268,7 +289,7 @@ watch(() => access.currentId, () => {
   expanded.value = { ai: true, colleagues: true };
   hovered.value = '';
   activeId.value = '';
-  selectGroup(showAssigned.value ? 'mine' : 'pending');
+  manualFilter(showAssigned.value ? 'mine' : 'pending', null, '', true);
 });
 const monitoring = computed(() => !channelGroup.value && (group.value === 'ai' || group.value === 'colleagues') ? group.value : null);
 const authorized = computed(() => canMonitor.value
@@ -277,41 +298,51 @@ const authorized = computed(() => canMonitor.value
 function buildGroup(kind: 'ai' | 'human') {
   const members = memberCandidates(team.members, authorized.value, access.currentId, assignedScope.value, access.current?.teamIds || [], kind);
   const sessions = memberSessions(authorized.value, members, '');
+  const allUnreadSessions = sessions.filter((session) => sessionUnread(session) > 0).length;
   const rows = members.map(member => {
     const metrics = aggregateMemberMetrics(sessions, member.id);
+    const memberUnread = sessions.filter((session) => session.assigneeId === member.id && sessionUnread(session) > 0).length;
     return {
       member, count: formatSessionCount(metrics.sessionCount),
+      unreadSessions: memberUnread,
       firstResponse: formatFirstResponse(metrics.averageFirstResponseMs),
       responseStatus: metrics.firstResponseState === 'unavailable' ? $t('monitoring.unavailable') : undefined,
     };
   });
-  return { members, rows, sessions };
+  return { allUnreadSessions, members, rows, sessions };
 }
 const monitored = computed(() => ({ ai: buildGroup('ai'), colleagues: buildGroup('human') }));
 const selectedMembers = computed(() => monitoring.value ? monitored.value[monitoring.value].members : []);
 function resetScroll() {
   nextTick(() => { if (listElement.value) listElement.value.scrollTop = 0; });
 }
+function syncSelectionAfterFilterChange() {
+  resetScroll();
+  activeId.value = resolveSessionAfterFilterChange(activeId.value, visible.value, { stale: stale.value });
+}
 watch([monitoring, selectedMembers, canMonitor], () => {
   if (!monitoring.value) return;
   if (!canMonitor.value) {
-    selectGroup(showAssigned.value ? 'mine' : 'pending');
+    manualFilter(showAssigned.value ? 'mine' : 'pending', null, '', true);
     return;
   }
   const next = reconcileMemberSelection(memberId.value, selectedMembers.value);
   if (memberId.value !== next) {
+    hovered.value = '';
     memberId.value = next;
-    resetScroll();
+    syncSelectionAfterFilterChange();
   }
 });
-function manualFilter(key: GroupKey, id: null | string, channel: '' | ChannelType) {
-  if (activeId.value && key === group.value && channelGroup.value === channel && memberId.value === id) return;
+function manualFilter(key: GroupKey, id: null | string, channel: '' | ChannelType, force = false) {
+  if (!force && key === group.value && channelGroup.value === channel && memberId.value === id) {
+    hovered.value = '';
+    return;
+  }
   hovered.value = '';
   channelGroup.value = channel;
   group.value = key;
   memberId.value = id;
-  if (!visible.value.some(s => s.id === activeId.value)) activeId.value = visible.value[0]?.id || '';
-  resetScroll();
+  syncSelectionAfterFilterChange();
 }
 
 const localDate = (value?: string) => {
@@ -404,7 +435,7 @@ watch(active, session => {
   if (!session) activeId.value = '';
 });
 const csatResult = computed(() => (active.value ? csatStore.evaluatedForSession(active.value.id) : undefined));
-const csatResultTime = computed(() => (csatResult.value?.submittedAt ? formatChatTime(csatResult.value.submittedAt) : ''));
+const csatResultTime = computed(() => (csatResult.value?.submittedAt ? formatChatMessageTime(csatResult.value.submittedAt, { offsetMinutes: viewerOffset.value }) : ''));
 /** 邀评系统事件只用于展示，不写入会话消息，避免影响未读、排序与消息计数 */
 const csatInviteEvents = computed(() => sessionInviteEvents(csatStore.records, active.value?.id));
 
@@ -546,9 +577,12 @@ function messageSummary(session: DemoSession) {
   return message.content || '暂无消息';
 }
 watch(visible, (rows, previous) => {
+  if (stale.value) return;
   if (!activeId.value && previous.length === 0 && rows[0]) activeId.value = rows[0].id;
   if (!activeId.value || rows.some(s => s.id === activeId.value)) return;
   if (!active.value || (monitoring.value && active.value.status !== 'ended')) return;
+  // 保留已结束同客户跨筛选上下切换后的当前会话
+  if (group.value === 'ended' && active.value.status === 'ended' && canViewSession(active.value)) return;
   activeId.value = rows[0]?.id || '';
 });
 watch(group, () => {
@@ -561,7 +595,7 @@ watch(group, () => {
   endedChannel.value = '';
 });
 
-/* 分组数字口径：该分组当前进行中的会话数，与未读无关 */
+/* 分组数字口径：总会话数与按当前账号统计的未读会话数（每场会话只计 1 次） */
 const groupCounts = computed(() => {
   const open = store.sessions.filter((session) => session.status === 'active' || session.status === 'pending');
   return {
@@ -570,6 +604,13 @@ const groupCounts = computed(() => {
     colleagues: monitored.value.colleagues.sessions.length,
     mine: open.filter((session) => session.assigneeKind === 'human' && session.assigneeId === access.currentId).length,
     pending: open.filter((session) => session.status === 'pending').length,
+  };
+});
+const unreadGroupCounts = computed(() => {
+  const open = store.sessions.filter((session) => session.status === 'active' || session.status === 'pending');
+  return {
+    mine: open.filter((session) => session.assigneeKind === 'human' && session.assigneeId === access.currentId && sessionUnread(session) > 0).length,
+    pending: open.filter((session) => session.status === 'pending' && sessionUnread(session) > 0).length,
   };
 });
 /* 渠道分组数量：已分配（人工或 AI）、未结束、可查看且渠道类型可识别的会话；按会话 ID 去重，同类型多实例合并 */
@@ -593,6 +634,7 @@ watch(channelTypeCounts, (items) => {
   if (items.some((item) => item.type === channelGroup.value)) return;
   channelGroup.value = '';
   group.value = 'mine';
+  syncSelectionAfterFilterChange();
 });
 /* 渠道分组的列表标题跟随组内会话归属：本人 > AI 成员 > 同事 */
 const channelGroupTitle = computed(() => {
@@ -714,6 +756,40 @@ function transfer(memberId: string) {
   if (error) return ElMessage.error(error);
   ElMessage.success('会话已转接');
 }
+/* 3.4 已结束：同一客户可见已结束会话上下切换（按创建时间升序，同时间按会话 ID 升序，允许跨左侧筛选） */
+const endedSiblingNav = computed(() => {
+  const current = active.value;
+  if (!current || current.status !== 'ended' || channelGroup.value || group.value !== 'ended') {
+    return { next: undefined as DemoSession | undefined, prev: undefined as DemoSession | undefined };
+  }
+  const siblings = store.sessions
+    .filter((session) => session.status === 'ended' && session.customerId === current.customerId && canViewSession(session))
+    .toSorted((left, right) => {
+      const diff = Date.parse(left.createdAt) - Date.parse(right.createdAt);
+      return diff !== 0 ? diff : left.id.localeCompare(right.id, 'en');
+    });
+  if (siblings.length <= 1) return { next: undefined, prev: undefined };
+  const idx = siblings.findIndex((session) => session.id === current.id);
+  if (idx < 0) return { next: undefined, prev: undefined };
+  return {
+    next: idx < siblings.length - 1 ? siblings[idx + 1] : undefined,
+    prev: idx > 0 ? siblings[idx - 1] : undefined,
+  };
+});
+function switchEndedSibling(target?: DemoSession) {
+  if (!target || switchingEnded.value) return;
+  if (!canViewSession(target)) {
+    ElMessage.warning('无权查看目标会话');
+    return;
+  }
+  switchingEnded.value = true;
+  scrollTargetToTop.value = true;
+  activeId.value = target.id;
+  void nextTick(() => {
+    switchingEnded.value = false;
+  });
+}
+
 async function end() {
   if (!active.value) return;
   try {
@@ -721,7 +797,12 @@ async function end() {
   } catch { return; }
   if (!active.value) return;
   const sessionId = active.value.id;
-  const error = store.end(sessionId);
+  const error = store.end(sessionId, {
+    kind: 'manual',
+    operatorId: access.currentId,
+    operatorName: access.current?.name || '管理员',
+    reason: '人工结束',
+  });
   if (error) return ElMessage.error(error);
   /* 渠道分组内结束会话：保留渠道选中，收起当前会话并切到列表下一条；数量归零时切回「我的」 */
   if (channelGroup.value) {
@@ -729,6 +810,7 @@ async function end() {
     if (remaining.length === 0) {
       channelGroup.value = '';
       group.value = 'mine';
+      syncSelectionAfterFilterChange();
     } else {
       activeId.value = remaining[0]?.id || '';
     }
@@ -831,7 +913,10 @@ function autoTranslatePending(pending: DemoMessage[]) {
     .forEach((message) => store.translateMessage(message.id, target, access.currentId));
 }
 watch(active, (session, previous) => {
-  if (previous && previous.id !== session?.id) drafts.value[previous.id] = input.value;
+  if (previous && previous.id !== session?.id) {
+    drafts.value[previous.id] = input.value;
+    if (previewMedia.value) closePreview();
+  }
   input.value = session ? drafts.value[session.id] || '' : '';
   // 恢复草稿但不保留上次译文：占位等待再次输入
   previewBase.value = input.value;
@@ -842,16 +927,25 @@ watch(active, (session, previous) => {
   messageCursor.value = session?.messages.length || 0;
   resetPreview();
   if (!session) return;
-  if (session.assigneeId === access.currentId && session.assigneeKind === 'human') store.markRead(session.id, access.currentId);
-  nextTick(() => { if (messagePane.value) messagePane.value.scrollTop = messagePane.value.scrollHeight; });
+  // PRD 3.2.3：前台可见且打开会话展示消息后，仅清零本人在该会话的未读数（四个活跃分组均适用）
+  if (session.status !== 'ended' && document.visibilityState === 'visible') store.markRead(session.id, access.currentId);
+  const toTop = scrollTargetToTop.value;
+  scrollTargetToTop.value = false;
+  nextTick(() => {
+    if (!messagePane.value) return;
+    messagePane.value.scrollTop = toTop ? 0 : messagePane.value.scrollHeight;
+  });
 }, { immediate: true });
-watch(() => active.value?.messages.length, () => {
+watch(() => active.value?.messages.length, (_len, _prev, onCleanup) => {
+  void onCleanup;
   const session = active.value;
   if (!session) return;
-  // 失焦期间同样推进游标：回来不补翻历史
+  // 仅处理当前同一会话内新追加的消息，避免切换会话时覆盖「定位至第一条消息」的滚动位置
+  if (session.messages.length <= messageCursor.value) return;
   const pending = session.messages.slice(messageCursor.value);
   messageCursor.value = session.messages.length;
   autoTranslatePending(pending);
+  if (session.status !== 'ended' && isForeground()) store.markRead(session.id, access.currentId);
   nextTick(() => { if (messagePane.value) messagePane.value.scrollTop = messagePane.value.scrollHeight; });
 });
 
@@ -863,8 +957,9 @@ const isPureEmoji = (text: string) => {
   return rest.length === 0 && /\p{Extended_Pictographic}/u.test(text);
 };
 function translateMessage(message: DemoMessage) {
-  if (message.role !== 'customer' || translating.value[message.id]) return;
+  if (!canTranslate(message) || translating.value[message.id]) return;
   const target = workLanguage.value;
+  const sessionId = active.value?.id;
   if (message.translations?.[target]) {
     const cached = store.translateMessage(message.id, target, access.currentId);
     if (cached.error) ElMessage.warning('翻译失败，请重试');
@@ -874,6 +969,8 @@ function translateMessage(message: DemoMessage) {
   translationTimers.set(message.id, window.setTimeout(() => {
     translating.value[message.id] = false;
     translationTimers.delete(message.id);
+    // PRD 3.7：切换会话后不将迟到的译文展示到其他消息
+    if (active.value?.id !== sessionId) return;
     const result = store.translateMessage(message.id, target, access.currentId);
     if (result.error || !result.translation) ElMessage.warning('翻译失败，请重试');
   }, 650));
@@ -927,11 +1024,12 @@ function toggleMessageMode(message: DemoMessage) {
 function translationText(message: DemoMessage) {
   return translationOf(message)?.text || message.content;
 }
-// 可翻译入口：仅客户发送的文本消息（PRD 补充条款：成员己方与 AI 消息不提供手动翻译入口）
+// PRD 3.7：已结束会话中所有以气泡展示且含可翻译文本的消息（含客户、本人、同事、AI 及自动消息气泡）均可手动翻译；进行中沿用仅客户消息规则
 function canTranslate(message: DemoMessage) {
-  if (message.role !== 'customer') return false;
+  const isEnded = active.value?.status === 'ended';
+  if (!isEnded && message.role !== 'customer') return false;
   if (message.recalled) return false;
-  if (message.kind !== 'text' || store.isSystemEvent(message)) return false;
+  if ((message.kind && message.kind !== 'text') || store.isSystemEvent(message)) return false;
   if (!message.content.trim() || isPureEmoji(message.content)) return false;
   if (message.translations?.[workLanguage.value]) return true;
   return messageLanguage(message) !== workLanguage.value;
@@ -1070,12 +1168,26 @@ function openPreview(message: DemoMessage) {
   const url = message.attachment?.url;
   if (!url || !isMedia(message) || mediaFailed(message)) return;
   previewScale.value = 1;
+  previewVideoError.value = false;
+  previewVideoKey.value += 1;
   const kind = message.attachment?.kind === 'video' || message.kind === 'video' ? 'video' : 'image';
   previewMedia.value = { kind, name: message.attachment?.name, url };
 }
 function closePreview() {
+  if (previewVideoRef.value) {
+    previewVideoRef.value.pause();
+    previewVideoRef.value.currentTime = 0;
+  }
   previewMedia.value = null;
+  previewVideoError.value = false;
   previewScale.value = 1;
+}
+function onPreviewVideoError() {
+  previewVideoError.value = true;
+}
+function retryPreviewVideo() {
+  previewVideoError.value = false;
+  previewVideoKey.value += 1;
 }
 function zoomBy(delta: number) {
   previewScale.value = Math.min(4, Math.max(0.5, Math.round((previewScale.value + delta) * 100) / 100));
@@ -1096,11 +1208,20 @@ function eventLabel(message: DemoMessage) {
   if (type === 'session-start') return '会话开始';
   if (type === 'pending') return '进入待分配';
   if (type === 'assigned') return `已分配给 ${name || message.content.replace(/^已分配给\s*/, '')}`;
-  if (type === 'ended') return '会话结束';
+  if (type === 'ended') {
+    const kind = message.endedByKind ?? active.value?.endedByKind;
+    const operator = message.endedByName ?? active.value?.endedByName;
+    const timeoutLabel = message.endedTimeoutLabel ?? active.value?.endedTimeoutLabel;
+    if (!channelDeleted.value) {
+      if (kind === 'manual' && operator) return `会话结束 - 由 ${operator} 结束`;
+      if (kind === 'timeout' && timeoutLabel) return `会话结束 - ${timeoutLabel}无新消息`;
+    }
+    return '会话结束';
+  }
   return message.content;
 }
 function systemText(message: DemoMessage) {
-  return `${eventLabel(message)} · ${formatChatTime(message.endedAt || message.sentAt)}`;
+  return `${eventLabel(message)} · ${formatChatMessageTime(message.endedAt || message.sentAt, { hasSeconds: message.hasSeconds, offsetMinutes: viewerOffset.value })}`;
 }
 const isSystem = (message: DemoMessage) => store.isSystemEvent(message);
 function senderInitial(message: DemoMessage) {
@@ -1197,22 +1318,23 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       </header>
       <nav class="rail-groups" aria-label="会话分组">
         <button v-if="showAssigned" class="rail-row" :class="{ active: isGroupActive('mine') }" @click="selectGroup('mine')">
-          <QiUser :size="14" /><span>我的</span><b v-if="groupCounts.mine" class="count">{{ groupCounts.mine }}</b>
+          <QiUser :size="14" /><span>我的</span><b class="count" :class="{ 'is-unread': unreadGroupCounts.mine > 0 }">{{ unreadGroupCounts.mine > 0 ? unreadGroupCounts.mine : groupCounts.mine }}</b>
         </button>
         <button v-if="showPending" class="rail-row" :class="{ active: isGroupActive('pending') }" @click="selectGroup('pending')">
-          <QiClock :size="14" /><span>待分配</span><b v-if="groupCounts.pending" class="count">{{ groupCounts.pending }}</b>
+          <QiClock :size="14" /><span>待分配</span><b class="count" :class="{ 'is-unread': unreadGroupCounts.pending > 0 }">{{ unreadGroupCounts.pending > 0 ? unreadGroupCounts.pending : groupCounts.pending }}</b>
         </button>
         <template v-if="canMonitor">
           <small v-if="stale" role="status">{{ $t('monitoring.stale') }}</small>
           <MemberMonitoringGroup
             v-for="key in memberGroups" :key="key" :group="key" :rows="monitored[key].rows"
+            :all-unread-sessions="monitored[key].allUnreadSessions"
             :total="formatSessionCount(monitored[key].sessions.length)" :expanded="expanded[key]"
             :selected="monitoring === key" :member-id="memberId" :hovered="hovered" :stale="stale" :now="now"
             @toggle="expanded[key] = !expanded[key]" @hover="hovered = $event" @select="manualFilter(key, $event, '')"
           />
         </template>
         <button v-if="showAssigned || showPending" class="rail-row" :class="{ active: isGroupActive('all') }" @click="selectGroup('all')">
-          <QiInbox :size="14" /><span>全部</span><b v-if="groupCounts.all" class="count">{{ groupCounts.all }}</b>
+          <QiInbox :size="14" /><span>全部</span><b class="count">{{ groupCounts.all }}</b>
         </button>
         <button v-if="showEnded" class="rail-row" :class="{ active: isGroupActive('ended') }" @click="selectGroup('ended')">
           <QiArchive :size="14" /><span>已结束</span>
@@ -1242,7 +1364,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       <aside class="list-pane">
         <header class="list-head">
           <h2>{{ groupTitle }}</h2>
-          <span v-if="monitoring || groupCount > 0" class="list-head-count">{{ monitoring ? formatSessionCount(groupCount) : groupCount }}</span>
+          <span class="list-head-count">{{ monitoring ? formatSessionCount(groupCount) : groupCount }}</span>
           <ElPopover v-if="!channelGroup && group === 'ended'" v-model:visible="filterOpen" placement="bottom-end" trigger="click" :width="400" :offset="8" :show-arrow="false" popper-class="inbox-filter-popper">
             <template #reference>
               <button type="button" class="list-filter-btn" aria-label="筛选会话" :aria-expanded="filterOpen">
@@ -1308,13 +1430,13 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
               <span class="conv-top">
                 <b>{{ displayCustomerName(session.customerId) }}</b>
                 <span class="conv-top-right">
-                  <time>{{ formatChatTime(store.lastMessage(session)?.sentAt || session.createdAt) }}</time>
+                  <time v-if="waitLabel(session)" class="wait-time">{{ waitLabel(session) }}</time>
+                  <time v-else>{{ formatChatTime(store.lastMessage(session)?.sentAt || session.createdAt, viewerOffset) }}</time>
                 </span>
               </span>
               <span class="conv-mid">
                 <small>{{ messageSummary(session) }}</small>
-                <em v-if="session.assigneeId === access.currentId && session.unread" class="unread">{{ session.unread }}</em>
-                <span v-if="!channelGroup && group === 'pending'" class="wait">{{ waitLabel(session) }}</span>
+                <em v-if="sessionUnread(session) > 0" class="unread" :class="{ 'is-wide': sessionUnread(session) > 9 }">{{ formatUnreadBadge(sessionUnread(session)) }}</em>
               </span>
             </span>
           </button>
@@ -1374,7 +1496,17 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
         </div>
       </header>
 
-      <section ref="messagePane" class="messages">
+      <div class="messages-stage">
+        <button
+          v-if="endedSiblingNav.prev"
+          type="button"
+          class="ended-nav-pill is-top"
+          :disabled="switchingEnded"
+          @click="switchEndedSibling(endedSiblingNav.prev)"
+        >
+          ↑ 上一个会话
+        </button>
+        <section ref="messagePane" class="messages" :class="{ 'has-ended-top': Boolean(endedSiblingNav.prev), 'has-ended-bottom': Boolean(endedSiblingNav.next) }">
         <template v-for="message in chatTimeline" :key="message.id">
           <div v-if="message.csatResult" class="msg-row customer csat-result-row">
             <i class="msg-avatar" :style="avatarStyle(customerIdentity)"><img v-if="customerIdentity.avatarUrl" :src="customerIdentity.avatarUrl" alt="" /><template v-else>{{ customerIdentity.initial }}</template></i>
@@ -1454,7 +1586,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
                   </div>
                   <p v-else class="bubble-text">{{ messageMode(message) === 'translation' ? translationText(message) : message.content }}</p>
                   <div class="bubble-meta">
-                    <span>{{ formatChatTime(message.sentAt) }}</span>
+                    <span>{{ formatChatMessageTime(message.sentAt, { hasSeconds: message.hasSeconds, offsetMinutes: viewerOffset }) }}</span>
                     <span v-if="isFailed(message)" class="failed-text">发送失败</span>
                     <button v-if="isFailed(message)" type="button" class="retry-btn" @click="retryMessage(message)">重试</button>
                   </div>
@@ -1484,6 +1616,16 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
         </template>
         <div v-if="!chatTimeline.length" class="messages-empty">暂无消息</div>
       </section>
+        <button
+          v-if="endedSiblingNav.next"
+          type="button"
+          class="ended-nav-pill is-bottom"
+          :disabled="switchingEnded"
+          @click="switchEndedSibling(endedSiblingNav.next)"
+        >
+          ↓ 下一个会话
+        </button>
+      </div>
 
       <footer v-if="active.status === 'ended'" class="recall-bar">
         <div class="recall-copy">
@@ -1661,7 +1803,22 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
       <div v-if="previewMedia" class="media-overlay" @click.self="closePreview" @wheel.prevent="onPreviewWheel">
         <button type="button" class="media-overlay-close" aria-label="关闭预览" @click="closePreview">×</button>
         <img v-if="previewMedia.kind === 'image'" class="media-overlay-image" :style="{ transform: `scale(${previewScale})` }" :src="previewMedia.url" :alt="previewMedia.name || '图片预览'" @click.stop />
-        <video v-else class="media-overlay-video" :src="previewMedia.url" controls autoplay playsinline @click.stop></video>
+        <div v-else-if="previewVideoError" class="media-video-error" @click.stop>
+          <p>视频加载失败，请重试</p>
+          <ElButton size="small" type="primary" @click="retryPreviewVideo">重试</ElButton>
+        </div>
+        <video
+          v-else
+          :key="previewVideoKey"
+          ref="previewVideoRef"
+          class="media-overlay-video"
+          :src="previewMedia.url"
+          controls
+          autoplay
+          playsinline
+          @error="onPreviewVideoError"
+          @click.stop
+        ></video>
         <div v-if="previewMedia.kind === 'image'" class="media-zoom" @click.stop>
           <button type="button" aria-label="缩小" @click="zoomBy(-0.2)">−</button>
           <span>{{ Math.round(previewScale * 100) }}%</span>
@@ -1713,7 +1870,8 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .rail-row:hover { color: var(--ink); background: var(--surface-control); }
 .rail-row.active { color: var(--ink); font-weight: 600; background: var(--surface-selected, #d9d9da); }
 .rail-row span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.count { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.count { font-size: 11px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.count.is-unread { display: inline-flex; min-width: 18px; height: 18px; padding: 0 5px; align-items: center; justify-content: center; color: #fff; background: var(--danger); border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; }
 /* 折叠只切换渠道行可见性，保留当前会话筛选。 */
 .rail-channel { display: grid; gap: 2px; margin-top: 12px; }
 .rail-channel-title .q-icon { flex: none; }
@@ -1801,14 +1959,15 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .conv-channel-badge.is-line :deep(.channel-brand-icon) { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 .conv-avatar img, .head-avatar img, .msg-avatar img, .summary-avatar img, .client-preview header i img, .client-msg i img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 .conv-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.conv-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-.conv-top b { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.conv-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
+.conv-top b { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .conv-top-right { display: flex; flex: 0 0 auto; gap: 4px; align-items: center; }
-.conv-top time { color: var(--ink-3); font-size: 11px; }
+.conv-top time { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.conv-top time.wait-time { color: var(--ink-3); }
 .conv-mid { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.conv-mid small { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.wait { flex: 0 0 auto; margin-left: auto; color: var(--ink-3); font-size: 10px; }
-.unread { display: grid; flex: 0 0 20px; width: 20px; height: 20px; padding: 0; font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; color: #fff; background: var(--danger); border-radius: 50%; place-items: center; }
+.conv-mid small { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.unread { display: inline-flex; flex: 0 0 auto; min-width: 18px; height: 18px; margin-left: auto; padding: 0 5px; align-items: center; justify-content: center; font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1; color: #fff; background: var(--danger); border-radius: 999px; }
+.unread.is-wide { padding: 0 6px; }
 .list-empty { display: grid; gap: 12px; place-items: center; padding: 48px 20px; color: var(--ink); font-size: 13px; line-height: 1.5; text-align: center; }
 .list-empty p { margin: 0; }
 .list-empty .clear-filters { justify-self: center; }
@@ -1870,7 +2029,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .status-dot { width: 6px; height: 6px; background: var(--ink-3); border-radius: 50%; }
 .online-state.online { color: var(--success); }
 .online-state.online .status-dot { background: var(--success); }
-.online-state.offline .status-dot { background: #b9b9bf; }
+.online-state.offline .status-dot { background: #b7b7bc; }
 .head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .status-pill { padding: 2px 8px; font-size: 11px; color: var(--ink-2); background: var(--surface-muted); border-radius: 999px; }
 .channel-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; overflow: hidden; color: var(--ink-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
@@ -1886,7 +2045,17 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .transfer-select { width: 100px; }
 .transfer-select :deep(.el-select__wrapper) { min-height: 32px; }
 
+.messages-stage { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .messages { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 0; padding: 18px 20px; overflow: auto; background: #fff; }
+.messages.has-ended-top { padding-top: 52px; }
+.messages.has-ended-bottom { padding-bottom: 52px; }
+.ended-nav-pill { position: absolute; left: 50%; z-index: 6; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 14px; color: var(--ink); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; background: rgb(255 255 255 / 95%); border: 1px solid var(--line-strong); border-radius: 999px; box-shadow: 0 4px 12px rgb(19 19 23 / 8%); transform: translateX(-50%); transition: background-color 0.15s ease, border-color 0.15s ease; }
+.ended-nav-pill:hover:not(:disabled) { background: #f5f5f6; border-color: #c9c9cd; }
+.ended-nav-pill:disabled { cursor: wait; opacity: 0.6; }
+.ended-nav-pill.is-top { top: 12px; }
+.ended-nav-pill.is-bottom { bottom: 12px; }
+.media-video-error { display: grid; gap: 12px; place-items: center; padding: 28px 36px; color: #fff; font-size: 13px; background: rgb(24 24 28 / 92%); border: 1px solid rgb(255 255 255 / 14%); border-radius: 12px; }
+.media-video-error p { margin: 0; }
 .messages-empty { margin: auto; padding: 40px 0; color: var(--ink-3); font-size: 12px; text-align: center; }
 .system-event { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
 .system-event.is-plain { justify-content: center; margin: 10px 0; }
@@ -1917,6 +2086,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 .msg-row.agent .msg-main, .msg-row.ai .msg-main { align-items: flex-end; }
 .msg-sender { padding: 0 2px; color: #62626d; font-size: 12px; line-height: 1.4; }
 .bubble-shell { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; }
+.msg-row.agent .bubble-shell, .msg-row.ai .bubble-shell { flex-direction: row-reverse; }
 .bubble { padding: 12px 16px; color: #131317; background: #f3f3f3; border-radius: 16px; }
 .bubble.is-me, .bubble.is-agent, .bubble.is-ai { background: #f7f4ff; }
 .bubble-text { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }

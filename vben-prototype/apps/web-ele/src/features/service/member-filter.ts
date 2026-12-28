@@ -25,3 +25,19 @@ export function memberSessions(sessions: DemoSession[], members: { id: string }[
   const ids = new Set(selected === '' ? members.map((member) => member.id) : (selected && members.some(m => m.id === selected) ? [selected] : []));
   return [...new Map(sessions.filter((session) => session.status === 'active' && ids.has(session.assigneeId || '')).map((session) => [session.id, session])).values()];
 }
+
+/**
+ * 筛选对象切换（主动切换或系统自动回退）后的统一会话选中逻辑：
+ * - 数据异常（stale）时不误判为空列表，保留当前会话
+ * - 当前打开会话仍命中新列表时保留
+ * - 否则自动选中新列表首条；仅当确认无数据时清空
+ */
+export function resolveSessionAfterFilterChange(
+  activeId: string,
+  visibleSessions: ReadonlyArray<{ id: string }>,
+  options: { stale?: boolean } = {},
+): string {
+  if (options.stale) return activeId;
+  if (activeId && visibleSessions.some((session) => session.id === activeId)) return activeId;
+  return visibleSessions[0]?.id ?? '';
+}

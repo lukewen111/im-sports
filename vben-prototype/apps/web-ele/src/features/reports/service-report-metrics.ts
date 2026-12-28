@@ -59,10 +59,18 @@ export interface ServiceTotals {
   sessions: null | number;
 }
 
+export interface ServiceSummary {
+  acceptedSeconds: number;
+  chatSeconds: number;
+  receivedSessions: number;
+  repliedSessions: number;
+}
+
 export interface ServiceReportResult {
   memberHistoryIncomplete: boolean;
   range: ServiceRanges;
   rows: ServiceRow[];
+  summary: ServiceSummary;
   teamHistoryIncomplete: boolean;
   totals: { current: ServiceTotals; previous: ServiceTotals };
 }
@@ -70,6 +78,7 @@ export interface ServiceReportResult {
 interface InternalValues extends ServiceValues {
   firstResponseTotal: number;
   firstResponseCount: number;
+  repliedSessionIds: Set<string>;
   sessionIds: Set<string>;
 }
 
@@ -82,6 +91,7 @@ function emptyInternal(): InternalValues {
     firstResponseSeconds: null,
     firstResponseTotal: 0,
     receivedSessions: 0,
+    repliedSessionIds: new Set(),
     repliedSessions: 0,
     sessionIds: new Set(),
   };
@@ -145,14 +155,20 @@ export function resolveServiceRanges(
   };
 }
 
-function addSession(values: InternalValues, session: ServiceSessionSeed, range: ServiceRange) {
+function addSession(values: InternalValues, session: ServiceSessionSeed, range: ServiceRange, channelFilter?: Set<string>) {
+  if (channelFilter && channelFilter.size > 0 && !channelFilter.has(session.channelId)) return;
   const overlaps = session.at < range.end && session.endAt > range.start;
   if (!overlaps) return;
-  values.receivedSessions += 1;
-  values.sessionIds.add(session.id);
+  if (!values.sessionIds.has(session.id)) {
+    values.sessionIds.add(session.id);
+    values.receivedSessions += 1;
+  }
 
   if (!session.replied || session.replyAt === null || session.replyAt < range.start || session.replyAt >= range.end) return;
-  values.repliedSessions += 1;
+  if (!values.repliedSessionIds.has(session.id)) {
+    values.repliedSessionIds.add(session.id);
+    values.repliedSessions += 1;
+  }
   if (session.firstResponseSeconds !== null) {
     values.firstResponseTotal += session.firstResponseSeconds;
     values.firstResponseCount += 1;
@@ -162,12 +178,13 @@ function addSession(values: InternalValues, session: ServiceSessionSeed, range: 
   values.chatSeconds += Math.max(0, Math.round((chatEnd - chatStart) / 1_000));
 }
 
-function aggregateDay(values: InternalValues, day: ServiceMemberDay, range: ServiceRange) {
+function aggregateDay(values: InternalValues, day: ServiceMemberDay, range: ServiceRange, channelFilter?: Set<string>) {
   const dayEnd = day.dayStart + DAY_MS;
   const overlap = Math.max(0, Math.min(dayEnd, range.end) - Math.max(day.dayStart, range.start));
   if (overlap <= 0) return;
+  // PRD 3.8.2：接受聊天时长取成员在统计期内的完整可接待时长，不受渠道筛选影响
   values.acceptedSeconds = (values.acceptedSeconds ?? 0) + (day.acceptedSeconds * overlap) / DAY_MS;
-  day.sessions.forEach((session) => addSession(values, session, range));
+  day.sessions.forEach((session) => addSession(values, session, range, channelFilter));
 }
 
 function finalize(values: InternalValues): ServiceValues {
@@ -202,6 +219,8 @@ const emptyTotalsAccumulator = (): TotalsAccumulator => ({
 });
 
 export interface BuildServiceReportInput {
+  availableChannelIds?: string[];
+  channelIds?: string[];
   customEnd?: string;
   customStart?: string;
   members: ServiceRosterMember[];
@@ -210,16 +229,19 @@ export interface BuildServiceReportInput {
   offset: number;
 }
 
-/** 汇总「报告 → 客服」三张卡片与七列明细所需的全部指标 */
+/** 汇总「报告 → 客服表现」三张卡片、明细与导出汇总所需的全部指标 */
 export function buildServiceReport(input: BuildServiceReportInput): ServiceReportResult | undefined {
   const ranges = resolveServiceRanges(input.mode, input.offset, input.now, input.customStart, input.customEnd);
   if (!ranges) return undefined;
 
-  const seed = serviceReportSeed(input.now, input.offset);
+  const seed = serviceReportSeed(input.now, input.offset, input.availableChannelIds);
+  const channelFilter = input.channelIds?.length ? new Set(input.channelIds) : undefined;
   const memberHistoryIncomplete = ranges.current.start < seed.memberCompleteSince;
   const teamHistoryIncomplete = ranges.current.start < seed.teamCompleteSince;
   const sessionSets = { current: new Set<string>(), previous: new Set<string>() };
+  const repliedSessionSets = { current: new Set<string>(), previous: new Set<string>() };
   const totalsAccumulator = { current: emptyTotalsAccumulator(), previous: emptyTotalsAccumulator() };
+  let totalChatSeconds = 0;
 
   const rows = input.members.map((member) => {
     const current = emptyInternal();
@@ -227,17 +249,20 @@ export function buildServiceReport(input: BuildServiceReportInput): ServiceRepor
 
     seed.days.forEach((day) => {
       if (day.memberId !== member.id) return;
-      aggregateDay(current, day, ranges.current);
-      aggregateDay(previous, day, ranges.previous);
+      aggregateDay(current, day, ranges.current, channelFilter);
+      aggregateDay(previous, day, ranges.previous, channelFilter);
     });
 
     current.sessionIds.forEach((id) => sessionSets.current.add(id));
     previous.sessionIds.forEach((id) => sessionSets.previous.add(id));
+    current.repliedSessionIds.forEach((id) => repliedSessionSets.current.add(id));
+    previous.repliedSessionIds.forEach((id) => repliedSessionSets.previous.add(id));
 
     totalsAccumulator.current.acceptedSeconds += current.acceptedSeconds ?? 0;
     totalsAccumulator.current.firstResponseTotal += current.firstResponseTotal;
     totalsAccumulator.current.firstResponseCount += current.firstResponseCount;
     totalsAccumulator.current.repliedSessions += current.repliedSessions;
+    totalChatSeconds += Math.round(current.chatSeconds);
     totalsAccumulator.previous.acceptedSeconds += previous.acceptedSeconds ?? 0;
     totalsAccumulator.previous.firstResponseTotal += previous.firstResponseTotal;
     totalsAccumulator.previous.firstResponseCount += previous.firstResponseCount;
@@ -274,6 +299,14 @@ export function buildServiceReport(input: BuildServiceReportInput): ServiceRepor
     memberHistoryIncomplete,
     range: ranges,
     rows,
+    summary: memberHistoryIncomplete
+      ? { acceptedSeconds: 0, chatSeconds: 0, receivedSessions: 0, repliedSessions: 0 }
+      : {
+          acceptedSeconds: Math.round(totalsAccumulator.current.acceptedSeconds),
+          chatSeconds: totalChatSeconds,
+          receivedSessions: sessionSets.current.size,
+          repliedSessions: repliedSessionSets.current.size,
+        },
     teamHistoryIncomplete,
     totals: memberHistoryIncomplete
       ? {

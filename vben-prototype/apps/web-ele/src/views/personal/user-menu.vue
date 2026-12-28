@@ -464,13 +464,13 @@ onBeforeUnmount(() => {
   bottom: 2px;
   width: 10px;
   height: 10px;
-  background: #2da44e;
+  background: #1e9e5b;
   border: 2px solid #fff;
   border-radius: 50%;
 }
 
 .trigger-dot.is-off {
-  background: #b9b9bd;
+  background: #dc2626;
 }
 
 .menu-panel {

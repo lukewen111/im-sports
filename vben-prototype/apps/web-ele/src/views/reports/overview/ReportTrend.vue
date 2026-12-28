@@ -7,12 +7,17 @@ import type { TrendFilters, TrendResult } from '#/features/reports/report-metric
 import { computed, onMounted, ref, watch } from 'vue';
 
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
-import { ElDatePicker, ElOption, ElOptionGroup, ElSelect } from 'element-plus';
+import { ElButton, ElDatePicker, ElMessage, ElOption, ElOptionGroup, ElSelect } from 'element-plus';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
+import { useChannelStore } from '#/features/channels/channel-store';
+import { buildReportChannelOptions, formatChannelExportName } from '#/features/reports/report-channel';
+import { buildTrendCsv, downloadCsvFile } from '#/features/reports/report-export';
 import { buildTrendSessions } from '#/features/reports/report-metrics';
+import { usePrototypeAccess } from '#/features/team/access-store';
 import { useTeamStore } from '#/features/team/team-store';
 import { daysBeforeToday, formatZonedDate, parseZonedDate, zonedDayCount } from '#/utils/report-time';
+import ReportChannelSelect from '../components/ReportChannelSelect.vue';
 
 const props = defineProps<{
   offset: number;
@@ -21,12 +26,21 @@ const props = defineProps<{
 }>();
 
 const teamStore = useTeamStore();
+const channelStore = useChannelStore();
+const access = usePrototypeAccess();
 const chartRef = ref<EchartsUIType>();
 const { renderEcharts } = useEcharts(chartRef);
 
 const teamIds = ref<string[]>([]);
-/** 团队、成员、时间为三个并排入口，人类成员与 AI 成员在同一个成员入口内分组展示 */
+/** 团队、成员、渠道、时间为并排入口，人类成员与 AI 成员在同一个成员入口内分组展示 */
 const memberIds = ref<string[]>([]);
+const channelIds = ref<string[]>([]);
+const exporting = ref(false);
+const channelOptions = computed(() => buildReportChannelOptions(channelStore));
+const invalidChannelSelected = computed(() => {
+  const validIds = new Set(channelOptions.value.map((item) => item.id));
+  return channelIds.value.some((id) => !validIds.has(id));
+});
 
 const formatDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const shiftDay = (base: Date, days: number) => {
@@ -103,6 +117,8 @@ const rangeText = computed(() => {
 
 const currentFilters = computed<TrendFilters>(() => ({
   aiIds: memberIds.value.filter((id) => aiCandidateIds.value.has(id)),
+  availableChannelIds: channelOptions.value.map((item) => item.id),
+  channelIds: channelIds.value,
   customEnd: range.value?.[1],
   customStart: range.value?.[0],
   humanIds: memberIds.value.filter((id) => humanCandidateIds.value.has(id)),
@@ -111,11 +127,64 @@ const currentFilters = computed<TrendFilters>(() => ({
 }));
 
 const result = ref<TrendResult>();
+const lastSnapshot = ref<{
+  channelLabels: string[];
+  endDate: string;
+  memberLabels: string[];
+  startDate: string;
+  teamLabels: string[];
+}>();
 
 function query() {
-  if (!rangeValid.value) return;
+  if (!rangeValid.value || invalidChannelSelected.value) return;
   const next = buildTrendSessions(props.sessions, currentFilters.value, props.offset, Date.now());
-  if (next) result.value = next;
+  if (!next) return;
+  result.value = next;
+  const optionMap = new Map(channelOptions.value.map((item) => [item.id, item]));
+  const teamMap = new Map(teamStore.teams.map((item) => [item.id, item.name]));
+  const memberMap = new Map(teamStore.members.map((item) => [item.id, item.name]));
+  lastSnapshot.value = {
+    channelLabels: channelIds.value.map((id) => optionMap.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(formatChannelExportName),
+    endDate: range.value?.[1] || '',
+    memberLabels: memberIds.value.map((id) => memberMap.get(id)).filter((name): name is string => Boolean(name)),
+    startDate: range.value?.[0] || '',
+    teamLabels: teamIds.value.map((id) => teamMap.get(id)).filter((name): name is string => Boolean(name)),
+  };
+}
+
+const exportDisabled = computed(() => (
+  exporting.value
+  || !access.permissions.reports
+  || !rangeValid.value
+  || invalidChannelSelected.value
+  || !result.value
+  || result.value.unavailable
+  || result.value.buckets.length === 0
+));
+
+async function exportCsv() {
+  if (exportDisabled.value || !result.value || !lastSnapshot.value) return;
+  exporting.value = true;
+  try {
+    const snap = lastSnapshot.value;
+    const { content, filename } = buildTrendCsv({
+      channelLabels: snap.channelLabels,
+      endDate: snap.endDate,
+      memberLabels: snap.memberLabels,
+      offset: props.offset,
+      range: result.value.range,
+      result: result.value,
+      startDate: snap.startDate,
+      teamLabels: snap.teamLabels,
+      timezoneLabel: access.current?.timezone || 'UTC+08:00',
+    });
+    downloadCsvFile(filename, content);
+    ElMessage.success(`已导出 ${filename}`);
+  } catch {
+    ElMessage.error('导出失败，请重试');
+  } finally {
+    exporting.value = false;
+  }
 }
 
 const disabledDate = (date: Date) => {
@@ -130,7 +199,7 @@ watch(teamIds, () => {
   memberIds.value = memberIds.value.filter((id) => valid.has(id));
 });
 
-watch([teamIds, memberIds, range], query, { deep: true });
+watch([teamIds, memberIds, channelIds, range], query, { deep: true });
 watch(() => props.refreshToken, query);
 watch(() => props.offset, query);
 
@@ -218,6 +287,8 @@ onMounted(() => {
           <ElOption v-for="team in teamStore.teams" :key="team.id" :label="team.name" :value="team.id" />
         </ElSelect>
 
+        <ReportChannelSelect v-model="channelIds" :options="channelOptions" />
+
         <ElSelect
           v-model="memberIds"
           class="filter-select member-select"
@@ -260,8 +331,15 @@ onMounted(() => {
             />
           </div>
         </div>
+
+        <ElButton type="primary" :disabled="exportDisabled" :loading="exporting" @click="exportCsv">
+          <QIcon name="arrow-up-bracket" :size="15" />
+          <span class="btn-label">导出 CSV</span>
+        </ElButton>
       </div>
     </header>
+
+    <div v-if="invalidChannelSelected" class="trend-channel-error">已选渠道已失效，请重新选择后再查询或导出</div>
 
     <div class="trend-total">
       <span class="total-label">总会话数</span>
@@ -369,6 +447,16 @@ onMounted(() => {
 
 .trend-total {
   margin-top: 20px;
+}
+
+.trend-channel-error {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ui-danger);
+}
+
+.btn-label {
+  margin-left: 5px;
 }
 
 .total-label {

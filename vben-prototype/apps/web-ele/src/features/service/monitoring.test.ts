@@ -3,7 +3,7 @@ import type { DemoMessage, DemoSession } from './demo-store';
 
 import { describe, expect, it } from 'vitest';
 
-import { memberCandidates, memberSessions, reconcileMemberSelection } from './member-filter';
+import { memberCandidates, memberSessions, reconcileMemberSelection, resolveSessionAfterFilterChange } from './member-filter';
 import { aggregateMemberMetrics, formatFirstResponse, formatOnlineDuration, formatSessionCount, onlineDurationMs, recordMonitoringAssignment, recordMonitoringMessage } from './monitoring-metrics';
 
 const at = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -83,5 +83,41 @@ describe('当前接待监控', () => {
     expect(formatFirstResponse(84_500)).toBe('1min 25s');
     expect(formatFirstResponse(null)).toBe('—');
     expect(aggregateMemberMetrics(null, 'a').firstResponseState).toBe('unavailable');
+  });
+  it('筛选对象主动切换与系统自动回退后统一同步默认选中会话', () => {
+    const mkMember = (id: string, name: string, online: boolean): TeamMember => ({ id, kind: 'human', name, online, role: '客服', teamIds: ['A'], version: 1 });
+    const amy = mkMember('amy', 'Amy', true);
+    const ben = mkMember('ben', 'Ben', true);
+    const jack = mkMember('jack', 'Jack', true);
+    const sAmy1 = { ...session('s-amy-1'), assigneeId: 'amy' };
+    const sAmy2 = { ...session('s-amy-2'), assigneeId: 'amy' };
+    const sJack = { ...session('s-jack-1'), assigneeId: 'jack' };
+    const allSessions = [sAmy1, sAmy2, sJack];
+
+    // 场景 5：3 人降为 2 人（Ben 下线且无会话），隐藏「全部」并自动回退到排序首位 Amy
+    const remaining = memberCandidates([jack, { ...ben, online: false }, amy], allSessions, 'me', 'all', ['A'], 'human');
+    expect(remaining.map(m => m.id)).toEqual(['amy', 'jack']);
+    const nextMember = reconcileMemberSelection('', remaining);
+    expect(nextMember).toBe('amy');
+    const amySessions = memberSessions(allSessions, remaining, nextMember);
+    // 原 Jack 会话不命中 Amy 列表 -> 自动打开 Amy 第一条会话
+    expect(resolveSessionAfterFilterChange('s-jack-1', amySessions)).toBe('s-amy-1');
+    // 当前打开会话仍命中 Amy 列表 -> 保留当前会话
+    expect(resolveSessionAfterFilterChange('s-amy-2', amySessions)).toBe('s-amy-2');
+    // Amy 无会话 -> 清空展示空态
+    expect(resolveSessionAfterFilterChange('s-jack-1', [])).toBe('');
+
+    // 场景 4：选中成员下线消失 -> 剩 3 人优先回退「全部」，剩 1~2 人回退排序首位，剩 0 人回退 null
+    expect(reconcileMemberSelection('deleted', [amy, ben, jack])).toBe('');
+    expect(reconcileMemberSelection('deleted', [amy, jack])).toBe('amy');
+    expect(reconcileMemberSelection('deleted', [])).toBeNull();
+
+    // 场景 6：空分组恢复 1~2 人 -> 选中排序首位；一次恢复 ≥3 人 -> 选中「全部」；均自动打开首条
+    expect(reconcileMemberSelection(null, [amy, jack])).toBe('amy');
+    expect(reconcileMemberSelection(null, [amy, ben, jack])).toBe('');
+    expect(resolveSessionAfterFilterChange('', amySessions)).toBe('s-amy-1');
+
+    // 断线 / 异常态（stale）不误判为空列表
+    expect(resolveSessionAfterFilterChange('s-jack-1', [], { stale: true })).toBe('s-jack-1');
   });
 });

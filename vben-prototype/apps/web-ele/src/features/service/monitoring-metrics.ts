@@ -12,7 +12,7 @@ const validDuration = (value: unknown): value is number => typeof value === 'num
 
 export function isMonitoringBusinessMessage(message: DemoMessage) {
   return message.success === true && (!message.status || message.status === 'sent')
-    && message.role !== 'system' && message.kind !== 'system' && !message.eventType
+    && message.role !== 'system' && message.kind !== 'system' && !message.eventType && !message.autoMessage
     && message.kind !== 'unsupported' && !message.recalled && Number.isFinite(timestamp(message.sentAt));
 }
 

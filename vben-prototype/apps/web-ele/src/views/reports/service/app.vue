@@ -1,13 +1,16 @@
 <script lang="ts" setup>
-import type { ServiceRosterMember } from '#/features/reports/service-report-metrics';
+import type { ServiceRosterMember, ServiceRow } from '#/features/reports/service-report-metrics';
 
 import { computed, ref, watch } from 'vue';
 
-import { ElButton, ElDatePicker, ElOption, ElSelect } from 'element-plus';
+import { ElButton, ElDatePicker, ElMessage, ElOption, ElSelect } from 'element-plus';
 
 import { useRouter } from 'vue-router';
 
 import QIcon from '#/components/q-icon/QIcon.vue';
+import { useChannelStore } from '#/features/channels/channel-store';
+import { buildReportChannelOptions, formatChannelExportName } from '#/features/reports/report-channel';
+import { buildServiceCsv, downloadCsvFile } from '#/features/reports/report-export';
 import {
   buildServiceReport,
   filterServiceMembers,
@@ -18,17 +21,26 @@ import { usePrototypeAccess } from '#/features/team/access-store';
 import { useTeamStore } from '#/features/team/team-store';
 import { addDays, formatZonedDate, formatZonedTime, startOfZonedDay, timezoneOffsetMinutes } from '#/utils/report-time';
 
+import ReportChannelSelect from '../components/ReportChannelSelect.vue';
 import ServiceAgentTable from './ServiceAgentTable.vue';
 import ServiceMetricCards from './ServiceMetricCards.vue';
 
 const router = useRouter();
 const teamStore = useTeamStore();
+const channelStore = useChannelStore();
 const access = usePrototypeAccess();
 
 const offset = computed(() => timezoneOffsetMinutes(access.current?.timezone));
 const todayStart = () => startOfZonedDay(Date.now(), offset.value);
 
 const teamIds = ref<string[]>([]);
+const channelIds = ref<string[]>([]);
+const exporting = ref(false);
+const channelOptions = computed(() => buildReportChannelOptions(channelStore));
+const invalidChannelSelected = computed(() => {
+  const validIds = new Set(channelOptions.value.map((item) => item.id));
+  return channelIds.value.some((id) => !validIds.has(id));
+});
 const customRange = ref<[string, string]>([
   formatZonedDate(addDays(todayStart(), -6), offset.value),
   formatZonedDate(todayStart(), offset.value),
@@ -80,19 +92,60 @@ const members = computed(() => filterServiceMembers(roster.value, teamIds.value)
 
 const ranges = computed(() => resolveServiceRanges('custom', offset.value, now.value, customRange.value[0], customRange.value[1]));
 
-const report = computed(() => buildServiceReport({
-  customEnd: customRange.value[1],
-  customStart: customRange.value[0],
-  members: members.value,
-  mode: 'custom',
-  now: now.value,
-  offset: offset.value,
-}));
+const report = computed(() => {
+  if (invalidChannelSelected.value) return undefined;
+  return buildServiceReport({
+    availableChannelIds: channelOptions.value.map((item) => item.id),
+    channelIds: channelIds.value,
+    customEnd: customRange.value[1],
+    customStart: customRange.value[0],
+    members: members.value,
+    mode: 'custom',
+    now: now.value,
+    offset: offset.value,
+  });
+});
 
 const rangeInvalid = computed(() => !ranges.value);
 
 /** 切换筛选条件后重置明细表排序：回到「接待会话数」降序 */
-const tableKey = computed(() => `${teamIds.value.join(',')}|${customRange.value.join(',')}`);
+const tableKey = computed(() => `${teamIds.value.join(',')}|${channelIds.value.join(',')}|${customRange.value.join(',')}`);
+
+const exportDisabled = computed(() => (
+  exporting.value
+  || refreshing.value
+  || !access.permissions.reportsService
+  || rangeInvalid.value
+  || invalidChannelSelected.value
+  || !report.value
+  || report.value.memberHistoryIncomplete
+  || report.value.rows.length === 0
+));
+
+async function exportCsv(sortedRows: ServiceRow[]) {
+  if (exportDisabled.value || !report.value) return;
+  exporting.value = true;
+  try {
+    const teamMap = new Map(teamStore.teams.map((item) => [item.id, item.name]));
+    const channelMap = new Map(channelOptions.value.map((item) => [item.id, item]));
+    const { content, filename } = buildServiceCsv({
+      channelLabels: channelIds.value.map((id) => channelMap.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item)).map(formatChannelExportName),
+      endDate: customRange.value[1],
+      offset: offset.value,
+      report: report.value,
+      sortedRows,
+      startDate: customRange.value[0],
+      teamLabels: teamIds.value.map((id) => teamMap.get(id)).filter((name): name is string => Boolean(name)),
+      timezoneLabel: access.current?.timezone || 'UTC+08:00',
+    });
+    downloadCsvFile(filename, content);
+    ElMessage.success(`已导出 ${filename}`);
+  } catch {
+    ElMessage.error('导出失败，请重试');
+  } finally {
+    exporting.value = false;
+  }
+}
 
 const rangeText = computed(() => `${customRange.value[0]} → ${customRange.value[1]}`);
 
@@ -114,7 +167,7 @@ async function refresh() {
   refreshing.value = false;
 }
 
-watch([teamIds, customRange], touchNow, { deep: true });
+watch([teamIds, channelIds, customRange], touchNow, { deep: true });
 
 watch(
   () => access.permissions.reportsService,
@@ -150,6 +203,8 @@ watch(
           <ElOption v-for="team in teamStore.teams" :key="team.id" :label="team.name" :value="team.id" />
         </ElSelect>
 
+        <ReportChannelSelect v-model="channelIds" :options="channelOptions" />
+
         <div class="range-field" :class="{ 'is-invalid': rangeInvalid }">
           <QIcon name="clock" :size="14" class="range-icon" />
           <span class="range-value">{{ rangeText }}</span>
@@ -169,10 +224,11 @@ watch(
         </div>
 
         <span v-if="rangeInvalid" class="service-range-error">请选择不超过 365 天且不晚于今天的时间范围</span>
+        <span v-else-if="invalidChannelSelected" class="service-range-error">已选渠道已失效，请重新选择后再查询或导出</span>
       </div>
 
       <ServiceMetricCards :report="report" />
-      <ServiceAgentTable :key="tableKey" :report="report" />
+      <ServiceAgentTable :key="tableKey" :export-disabled="exportDisabled" :exporting="exporting" :report="report" @export-csv="exportCsv" />
     </section>
   </div>
 </template>
