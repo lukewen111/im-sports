@@ -157,4 +157,27 @@ describe('角色与成员授权规则', () => {
     access.currentId = member.id;
     expect(access.canVisit('/reports/agent-activity')).toBe(false);
   });
+  it('AI 表现权限按 PRD 3.2 生效：Owner 拥有、预设主管与存量/新建自定义管理员默认不拥有、仅管理员可配置且撤权生效', () => {
+    const roles = useRoleStore();
+    const team = useTeamStore();
+    const access = usePrototypeAccess();
+    expect(access.permissions.reportsAiPerformance).toBe(true);
+    expect(findRole('主管')?.permissions.reportsAiPerformance).toBe(false);
+    expect(findRole('客服')?.permissions.reportsAiPerformance).toBe(false);
+    const legacyAdmin = { ...emptyPermissions(), reports: true } as Record<string, unknown>;
+    delete legacyAdmin.reportsAiPerformance;
+    expect(legalizePermissions(legacyAdmin as unknown as ReturnType<typeof emptyPermissions>, 'admin').reportsAiPerformance).toBe(false);
+    expect(legalizePermissions({ ...fullPermissions(), reportsAiPerformance: true }, 'member').reportsAiPerformance).toBe(false);
+    expect(roles.save({ ...draft(), id: 'custom-ai-perf-admin', name: 'AI 表现专员', kind: 'admin', permissions: { ...emptyPermissions(), reportsAiPerformance: true } })).toBeUndefined();
+    const member = team.memberById('member-chenyi')!;
+    member.role = 'custom-ai-perf-admin';
+    access.currentId = member.id;
+    expect(access.canVisit('/reports/ai-performance')).toBe(true);
+    expect(access.canVisit('/reports/overview')).toBe(false);
+    expect(access.canVisit('/reports/service')).toBe(false);
+    access.currentId = 'member-owner';
+    expect(roles.save({ ...findRole('custom-ai-perf-admin')!, permissions: { ...emptyPermissions(), customers: 'self', reportsAiPerformance: false } })).toBeUndefined();
+    access.currentId = member.id;
+    expect(access.canVisit('/reports/ai-performance')).toBe(false);
+  });
 });

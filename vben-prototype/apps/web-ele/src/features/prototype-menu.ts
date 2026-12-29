@@ -10,12 +10,13 @@ export function buildPrototypeMenus(access: ReturnType<typeof usePrototypeAccess
     ...(p.customers !== 'none' ? [{ icon: qicon('user'), name: '客户', path: '/customers' }] : []),
     ...(access.teamEntry ? [{ icon: qicon('team'), name: '团队', path: access.teamEntry }] : []),
     ...(p.channels ? [{ icon: qicon('channel'), name: '渠道', path: '/channels' }] : []),
-    ...(p.reports || p.reportsService || p.reportsAgentActivity || p.reportsCsat
+    ...(p.reports || p.reportsService || p.reportsAiPerformance || p.reportsAgentActivity || p.reportsCsat
       ? [
           {
             children: [
               ...(p.reports ? [{ name: '概览', path: '/reports/overview' }] : []),
               ...(p.reportsService ? [{ name: '客服表现', path: '/reports/service' }] : []),
+              ...(p.reportsAiPerformance ? [{ name: 'AI 表现', path: '/reports/ai-performance' }] : []),
               ...(p.reportsAgentActivity ? [{ name: '客服活动', path: '/reports/agent-activity' }] : []),
               ...(p.reportsCsat ? [{ name: '客户满意度', path: '/reports/csat' }] : []),
             ],
