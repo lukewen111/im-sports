@@ -8,6 +8,7 @@ export interface RolePermissions {
   takeover: boolean;
   transfer: boolean;
   end: boolean;
+  blacklist: boolean;
   customers: DataScope;
   recall: boolean;
   teams: boolean;
@@ -37,24 +38,25 @@ export interface RoleRecord {
 // 仅管理员类型角色可持有的权限：团队三项、渠道管理、聊天与接待、数据设置、报告、活动
 export const ADMIN_ONLY_PERMISSIONS = ['teams', 'humans', 'ai', 'channels', 'settings', 'settingsData', 'reports', 'reportsService', 'reportsAiPerformance', 'reportsAgentActivity', 'reportsCsat', 'campaigns'] as const;
 export const emptyPermissions = (): RolePermissions => ({
-  assigned: 'none', pending: false, takeover: false, transfer: false, end: false,
+  assigned: 'none', pending: false, takeover: false, transfer: false, end: false, blacklist: false,
   customers: 'none', recall: false, teams: false, humans: false, ai: false,
   teamScope: 'team', channels: false, settings: false, settingsData: false, reports: false, reportsService: false, reportsAiPerformance: false, reportsAgentActivity: false, reportsCsat: false, campaigns: false,
 });
 export const fullPermissions = (): RolePermissions => ({
-  assigned: 'all', pending: true, takeover: true, transfer: true, end: true,
+  assigned: 'all', pending: true, takeover: true, transfer: true, end: true, blacklist: true,
   customers: 'all', recall: true, teams: true, humans: true, ai: true,
   teamScope: 'all', channels: true, settings: true, settingsData: true, reports: true, reportsService: true, reportsAiPerformance: true, reportsAgentActivity: true, reportsCsat: true, campaigns: true,
 });
 const defaults: RoleRecord[] = [
   { id: 'role-supervisor', name: '主管', kind: 'admin', description: '管理全部业务数据及普通成员角色。', system: true, createdAt: '', version: 1, permissions: { ...fullPermissions(), campaigns: false, reports: false, reportsService: false, reportsAiPerformance: false, reportsAgentActivity: false, reportsCsat: false } },
-  { id: 'role-service', name: '客服', kind: 'member', description: '处理本人会话与客户，不具备团队与设置管理权限。', system: true, createdAt: '', version: 1, permissions: { ...fullPermissions(), assigned: 'self', customers: 'self', teamScope: 'team', teams: false, humans: false, ai: false, channels: false, settings: false, settingsData: false, reports: false, reportsService: false, reportsAiPerformance: false, reportsAgentActivity: false, reportsCsat: false, campaigns: false } },
+  { id: 'role-service', name: '客服', kind: 'member', description: '处理本人会话与客户，不具备团队与设置管理权限。', system: true, createdAt: '', version: 1, permissions: { ...fullPermissions(), assigned: 'self', customers: 'self', teamScope: 'team', blacklist: false, teams: false, humans: false, ai: false, channels: false, settings: false, settingsData: false, reports: false, reportsService: false, reportsAiPerformance: false, reportsAgentActivity: false, reportsCsat: false, campaigns: false } },
 ];
 const KEY = 'im-support-vben:roles-v1';
 // 普通成员类型不可持有管理员专属权限，存量数据在读取时一并收敛
 export function legalizePermissions(p: RolePermissions, kind: RoleKind): RolePermissions {
   const value: RolePermissions = {
     ...p,
+    blacklist: Boolean(p.blacklist),
     reports: Boolean(p.reports),
     reportsService: Boolean(p.reportsService),
     reportsAiPerformance: Boolean(p.reportsAiPerformance),
@@ -80,7 +82,7 @@ export const findRole = (id: string) => roleRecords.value.find((role) => role.id
 export const roleName = (id: string) => findRole(id)?.name || id;
 export const scopeRank = (scope: DataScope) => ({ none: 0, self: 1, team: 2, all: 3 })[scope];
 export const permissionLabels = {
-  pending: '待分配', takeover: '接管会话', transfer: '转接会话', end: '结束会话', recall: '回聊',
+  pending: '待分配', takeover: '接管会话', transfer: '转接会话', end: '结束会话', blacklist: '黑名单管理', recall: '回聊',
   teams: '团队管理', humans: '人类成员', ai: 'AI 成员', channels: '渠道', settings: '聊天与接待', settingsData: '数据设置', reports: '报告概览', reportsService: '报告客服表现', reportsAiPerformance: '报告 AI 表现', reportsAgentActivity: '报告客服活动', reportsCsat: '报告客户满意度', campaigns: '活动',
 } as const;
 export type BooleanPermission = keyof typeof permissionLabels;

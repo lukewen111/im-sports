@@ -81,6 +81,9 @@ const visitorSessionKey = `${VISITOR_KEY}:${String(route.params.channelId)}`;
 if (!sessionStorage.getItem(visitorSessionKey)) sessionStorage.setItem(visitorSessionKey, runtimeId('visitor'));
 const visitorId = sessionStorage.getItem(visitorSessionKey) ?? 'anonymous';
 const identityId = computed(() => route.query.trusted === '1' && route.query.identity ? `account:${String(route.query.identity)}` : `visitor:${visitorId}`);
+const clientCustomerId = computed(() => `customer-${identityId.value.replace(/[^a-zA-Z0-9_-]/g, '-')}`);
+const isClientBlacklisted = computed(() => Boolean(channel.value && serviceStore.isBlacklisted(channel.value.id, clientCustomerId.value)));
+const wasBlacklistedOnLoad = ref(false);
 const storageKey = computed(() => `im-support-vben:conversation:${channel.value?.id || 'missing'}:${identityId.value}`);
 const pendingKey = computed(() => `${storageKey.value}:pending`);
 const incomingKey = computed(() => `${storageKey.value}:incoming`);
@@ -268,6 +271,7 @@ function ensureActiveConversation() {
   persistMeta();
 }
 function sendMessages(outgoing: ClientMessage[]) {
+  if (isClientBlacklisted.value) return false;
   if (!teamAvailable.value) { error.value = domainAllowed.value ? copy.value.unavailable : '当前网站未获授权，无法使用客服'; return false; }
   if (!navigator.onLine) { failedOutgoing.value = outgoing; error.value = '网络异常，消息未发送'; return false; }
   sending.value = true;
@@ -349,6 +353,7 @@ function resize() { isMobile.value = window.innerWidth < 768; }
 function closeEmoji(event: PointerEvent) { if (!(event.target as Element).closest('.channel-client-chat > footer')) emojiOpen.value = false; }
 
 onMounted(() => {
+  wasBlacklistedOnLoad.value = isClientBlacklisted.value;
   document.body.classList.add('channel-client-body');
   loadMessages(); scrollToEnd(); window.addEventListener('resize', resize); window.addEventListener('pointerdown', closeEmoji); window.addEventListener('storage', handleIncomingStorage); window.addEventListener('im-support:agent-message', handleIncomingEvent);
 });
@@ -357,7 +362,10 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
 </script>
 
 <template>
-  <main v-if="channel" :class="isWidget ? 'channel-widget-host' : 'channel-client-page'">
+  <main v-if="channel && !isWidget && wasBlacklistedOnLoad && isClientBlacklisted" class="channel-client-state" aria-busy="true" aria-label="加载中">
+    <span class="client-blocked-spinner"></span>
+  </main>
+  <main v-else-if="channel" :class="isWidget ? 'channel-widget-host' : 'channel-client-page'">
     <div v-if="isWidget" class="channel-widget-host-copy"><strong>{{ channel.websiteDomain || '网站小部件测试页' }}</strong><span>通过右下角入口模拟网站访客发起聊天。</span></div>
     <div v-if="!isWidget || widgetVisible" :class="isWidget ? ['channel-widget-runtime', `is-${widgetPosition}`] : undefined" :style="isWidget ? widgetStyle : undefined">
       <section v-if="open" class="channel-client-chat" :class="{ 'is-page': !isWidget }" :style="{ '--client-theme': channel.themeColor, '--client-foreground': themeForeground }">
@@ -398,15 +406,15 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
           <div v-if="error" class="channel-client-error">{{ error }}<button v-if="failedOutgoing.length > 0" type="button" @click="retry">重试</button></div>
         </div>
         <footer @dragover.prevent @drop.prevent="uploadFiles($event.dataTransfer?.files || null)">
-          <button type="button" aria-label="上传附件" :disabled="!teamAvailable || sending" @click="fileInput?.click()"><QIcon name="plus" :size="20" /></button>
+          <button type="button" aria-label="上传附件" :disabled="!teamAvailable || sending || isClientBlacklisted" @click="fileInput?.click()"><QIcon name="plus" :size="20" /></button>
           <input ref="fileInput" type="file" hidden multiple :accept="ACCEPT" @change="handleFileChange" />
-          <button type="button" class="channel-client-emoji-trigger" aria-label="插入表情" :disabled="!teamAvailable || sending" @click.stop="emojiOpen = !emojiOpen"><QIcon name="emoji" :size="20" /></button>
+          <button type="button" class="channel-client-emoji-trigger" aria-label="插入表情" :disabled="!teamAvailable || sending || isClientBlacklisted" @click.stop="emojiOpen = !emojiOpen"><QIcon name="emoji" :size="20" /></button>
           <div v-if="emojiOpen" class="channel-client-emoji-picker" role="dialog" aria-label="选择表情"><button v-for="emoji in EMOJIS" :key="emoji" type="button" :aria-label="`插入表情 ${emoji}`" @click="insertEmoji(emoji)">{{ emoji }}</button></div>
-          <textarea ref="textarea" v-model="input" rows="1" :disabled="!teamAvailable || sending" :placeholder="teamAvailable ? copy.placeholder : (domainAllowed ? copy.unavailable : '当前网站未获授权，无法使用客服')" @paste="uploadFiles($event.clipboardData?.files || null)" @keydown.enter.exact="handleInputEnter"></textarea>
-          <button type="button" class="is-send" aria-label="发送消息" :disabled="!teamAvailable || sending || (!input.trim() && pendingAttachments.length === 0)" @click="send"><QIcon name="send" :size="20" /></button>
+          <textarea ref="textarea" v-model="input" rows="1" :disabled="!teamAvailable || sending || isClientBlacklisted" :placeholder="isClientBlacklisted ? '' : (teamAvailable ? copy.placeholder : (domainAllowed ? copy.unavailable : '当前网站未获授权，无法使用客服'))" @paste="uploadFiles($event.clipboardData?.files || null)" @keydown.enter.exact="handleInputEnter"></textarea>
+          <button type="button" class="is-send" aria-label="发送消息" :disabled="!teamAvailable || sending || isClientBlacklisted || (!input.trim() && pendingAttachments.length === 0)" @click="send"><QIcon name="send" :size="20" /></button>
         </footer>
       </section>
-      <button v-if="isWidget && !open" type="button" class="channel-client-fab" :style="{ background: channel.themeColor, color: themeForeground }" aria-label="打开聊天窗口" @click="toggleOpen"><WidgetGlyph :type="channel.widgetIcon" :custom-icon="channel.widgetCustomIcon" /><b v-if="unread">{{ unread > 99 ? '99+' : unread }}</b></button>
+      <button v-if="isWidget && !open && !isClientBlacklisted" type="button" class="channel-client-fab" :style="{ background: channel.themeColor, color: themeForeground }" aria-label="打开聊天窗口" @click="toggleOpen"><WidgetGlyph :type="channel.widgetIcon" :custom-icon="channel.widgetCustomIcon" /><b v-if="unread">{{ unread > 99 ? '99+' : unread }}</b></button>
     </div>
   </main>
   <main v-else class="channel-client-state"><strong>{{ deletedTeamLink ? '此聊天页面已停止服务' : copy.missingTitle }}</strong><span>{{ deletedTeamLink ? '接待团队已删除，历史会话仍会按保留规则归档。' : copy.missingDescription }}</span></main>
@@ -422,4 +430,6 @@ onUnmounted(() => { document.body.classList.remove('channel-client-body'); docum
 .channel-client-csat-avatar{display:grid;width:28px;height:28px;place-items:center;color:#fff;background:#86909c;border-radius:50%;font-size:9px;font-weight:600;line-height:1}
 .channel-client-csat-name{color:#62626d;font-size:12px;line-height:1.4}
 .channel-client-csat-row :deep(.csat-card){width:min(330px,100%)}
+.client-blocked-spinner{width:32px;height:32px;border:3px solid #e5e6eb;border-top-color:#86909c;border-radius:50%;animation:client-spin .8s linear infinite}
+@keyframes client-spin{to{transform:rotate(360deg)}}
 </style>

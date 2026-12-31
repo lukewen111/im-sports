@@ -1443,6 +1443,38 @@
   font-weight: 500;
 }
 
+.channel-config-dialog .channel-ai-priority-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.channel-config-dialog .channel-ai-priority-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.channel-config-dialog .channel-ai-priority-copy strong {
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.channel-config-dialog .channel-ai-priority-copy p {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.channel-config-dialog .channel-ai-priority-row .el-switch {
+  flex: 0 0 auto;
+}
+
 .install-code-modal.el-dialog { width: min(860px, calc(100vw - 48px)); border-radius: var(--ui-radius-card); }
 .install-code-modal .el-dialog__body { padding: 0; }
 .install-code-modal .el-dialog__header { margin: 0; padding: 18px 24px 14px; border-bottom: 1px solid var(--ui-line); }

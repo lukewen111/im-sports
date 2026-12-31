@@ -180,4 +180,18 @@ describe('角色与成员授权规则', () => {
     access.currentId = member.id;
     expect(access.canVisit('/reports/ai-performance')).toBe(false);
   });
+  it('黑名单管理权限按 PRD 3.1.5 生效：Owner 与预设主管拥有、预设客服无权、新建及存量自定义角色默认不勾选且可授权', () => {
+    const roles = useRoleStore();
+    const access = usePrototypeAccess();
+    expect(access.permissions.blacklist).toBe(true);
+    expect(findRole('主管')?.permissions.blacklist).toBe(true);
+    expect(findRole('客服')?.permissions.blacklist).toBe(false);
+    expect(emptyPermissions().blacklist).toBe(false);
+    const legacy = { ...emptyPermissions(), assigned: 'team' as const } as Record<string, unknown>;
+    delete legacy.blacklist;
+    expect(legalizePermissions(legacy as unknown as ReturnType<typeof emptyPermissions>, 'admin').blacklist).toBe(false);
+    expect(legalizePermissions(legacy as unknown as ReturnType<typeof emptyPermissions>, 'member').blacklist).toBe(false);
+    expect(roles.save({ ...draft(), id: 'custom-bl-member', name: '高级客服', kind: 'member', permissions: { ...emptyPermissions(), assigned: 'self', customers: 'self', blacklist: true } })).toBeUndefined();
+    expect(findRole('custom-bl-member')?.permissions.blacklist).toBe(true);
+  });
 });

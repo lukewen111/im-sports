@@ -185,6 +185,13 @@ defineExpose({ openCreate });
               <span class="agent-cell"><TeamAvatar :team="store.resolveTeam(scope.row.teamId)" />{{ teamName(scope.row) }}</span>
             </template>
           </ElTableColumn>
+          <ElTableColumn label="AI 优先接待" width="110">
+            <template #default="scope">
+              <span class="ui-tag" :class="scope.row.aiPriorityReception !== false ? 'is-soft is-success' : 'is-neutral'">
+                {{ scope.row.aiPriorityReception !== false ? '开启' : '关闭' }}
+              </span>
+            </template>
+          </ElTableColumn>
           <ElTableColumn label="创建时间" width="180">
             <template #default="scope">{{ formatChatTime(scope.row.createdAt) }}</template>
           </ElTableColumn>

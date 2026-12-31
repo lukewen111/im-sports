@@ -12,6 +12,7 @@ import {
   ElInput,
   ElMessage,
   ElMessageBox,
+  ElSwitch,
 } from 'element-plus';
 import { QiCopy } from 'qingicon-vue';
 
@@ -41,7 +42,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useChannelStore();
-const form = reactive({ channelId: '', name: '', secret: '', teamId: DEFAULT_TEAM_ID });
+const form = reactive({ aiPriorityReception: true, channelId: '', name: '', secret: '', teamId: DEFAULT_TEAM_ID });
 const secretEditing = ref(true);
 const error = ref('');
 const submitting = ref(false);
@@ -66,6 +67,7 @@ function hydrate() {
   submitting.value = false;
   secretEditing.value = !channel;
   Object.assign(form, {
+    aiPriorityReception: channel?.aiPriorityReception ?? true,
     channelId: channel?.lineChannelId || '',
     name: channel?.name || '',
     secret: '',
@@ -139,7 +141,7 @@ async function submit() {
     if (isEdit.value && props.channel) {
       const current = store.channels.find((item) => item.id === props.channel?.id);
       if (!current) { error.value = '渠道不存在'; return; }
-      const value: Channel = { ...toRaw(current), name, teamId: form.teamId };
+      const value: Channel = { ...toRaw(current), aiPriorityReception: form.aiPriorityReception, name, teamId: form.teamId };
       if (current.lineChannelId) value.lineWebhookUrl = buildLineWebhookUrl(current.lineChannelId);
       if (secretEditing.value) {
         const secret = form.secret.trim();
@@ -159,6 +161,7 @@ async function submit() {
       const draft = createChannelDraft('line');
       const value: Channel = {
         ...draft,
+        aiPriorityReception: form.aiPriorityReception,
         lineChannelId: channelId,
         lineChannelSecret: form.secret.trim(),
         lineChannelSecretMasked: maskLineSecret(form.secret),
@@ -242,6 +245,14 @@ async function submit() {
       <ElFormItem label="接待团队">
         <ChannelOptionSelect v-model="form.teamId" :options="teamOptions" placeholder="选择接待团队" variant="team" />
       </ElFormItem>
+
+      <div class="channel-ai-priority-row">
+        <div class="channel-ai-priority-copy">
+          <strong>AI 成员优先接待</strong>
+          <p>开启后客户进线优先由可用 AI 成员接待，关闭后仅由人工接待。</p>
+        </div>
+        <ElSwitch v-model="form.aiPriorityReception" />
+      </div>
 
       <p v-if="error" class="line-error">{{ error }}</p>
     </ElForm>

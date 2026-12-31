@@ -602,6 +602,7 @@ const groupCounts = computed(() => {
     all: open.filter((session) => inAssignedScope(session) || (session.status === 'pending' && access.permissions.pending)).length,
     ai: monitored.value.ai.sessions.length,
     colleagues: monitored.value.colleagues.sessions.length,
+    ended: store.sessions.filter((session) => session.status === 'ended' && (session.everAssigned ? inAssignedScope(session) : access.permissions.pending)).length,
     mine: open.filter((session) => session.assigneeKind === 'human' && session.assigneeId === access.currentId).length,
     pending: open.filter((session) => session.status === 'pending').length,
   };
@@ -742,9 +743,71 @@ function recallAction() {
   activeId.value = result.session.id;
   ElMessage.success('已按客户原渠道发起回聊');
 }
+function isSessionBlacklisted(session?: DemoSession) {
+  return Boolean(session && store.isBlacklisted(session.channelId, session.customerId));
+}
+const activeBlacklisted = computed(() => isSessionBlacklisted(active.value));
+const activeMuted = computed(() => Boolean(active.value && store.isSessionMuted(active.value.id, access.currentId)));
+const canMuteActive = computed(() => Boolean(active.value && active.value.status !== 'ended' && !activeBlacklisted.value));
+function inCustomerScope(customerId: string) {
+  const scope = access.permissions.customers;
+  if (scope === 'all') return true;
+  if (scope === 'none') return false;
+  const related = store.sessions.filter((session) => session.customerId === customerId);
+  if (scope === 'team') return related.some((session) => (access.current?.teamIds || []).includes(session.teamId));
+  return related.some((session) => session.assigneeId === access.currentId || session.participants.includes(access.currentId));
+}
+const canManageBlacklist = computed(() => Boolean(active.value && access.permissions.blacklist && inCustomerScope(active.value.customerId)));
+const showMoreMenu = computed(() => Boolean(active.value && (active.value.status !== 'ended' || canManageBlacklist.value)));
+
+function toggleMuteActive() {
+  if (!active.value || !canMuteActive.value) return;
+  store.toggleSessionMute(active.value.id, access.currentId);
+}
+
+async function requestBlacklist() {
+  const session = active.value;
+  if (!session || !canManageBlacklist.value) return;
+  try {
+    await ElMessageBox.confirm('加入黑名单后，平台将不再接收该客户发送的消息。', '确定将该客户加入黑名单？', {
+      cancelButtonText: '取消',
+      confirmButtonText: '确定',
+      type: 'warning',
+    });
+  } catch {
+    return;
+  }
+  // AT-03：提交前再次校验黑名单权限，防止确认弹窗打开期间被撤权
+  if (!canManageBlacklist.value || !active.value) {
+    ElMessage.warning('当前账号已无黑名单管理权限');
+    return;
+  }
+  const result = store.blacklistCustomer(active.value.id, access.currentId, access.current?.name);
+  if (result.error) {
+    ElMessage.error(result.error);
+    return;
+  }
+  if (result.changed) ElMessage.success('已将该客户加入黑名单');
+}
+
+function unblacklistActive() {
+  if (!active.value || !canManageBlacklist.value) {
+    ElMessage.warning('当前账号无黑名单管理权限');
+    return;
+  }
+  const result = store.unblacklistCustomer(active.value.id, access.currentId, access.current?.name);
+  if (result.error) {
+    ElMessage.error(result.error);
+    return;
+  }
+  if (result.changed) ElMessage.success('已将该客户移出黑名单');
+}
+
 function onMoreCommand(command: string) {
   if (command === 'transfer') transferOpen.value = true;
   else if (command === 'end') void end();
+  else if (command === 'blacklist') void requestBlacklist();
+  else if (command === 'unblacklist') unblacklistActive();
 }
 function transferTo(memberId: string) {
   transfer(memberId);
@@ -1337,7 +1400,7 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           <QiInbox :size="14" /><span>全部</span><b class="count">{{ groupCounts.all }}</b>
         </button>
         <button v-if="showEnded" class="rail-row" :class="{ active: isGroupActive('ended') }" @click="selectGroup('ended')">
-          <QiArchive :size="14" /><span>已结束</span>
+          <QiArchive :size="14" /><span>已结束</span><b class="count">{{ groupCounts.ended }}</b>
         </button>
         <div v-if="channelTypeCounts.length > 0" class="rail-channel">
           <button type="button" class="rail-row rail-channel-title" :class="{ active: channelGroup && !channelsExpanded }" :aria-expanded="channelsExpanded" @click="channelsExpanded = !channelsExpanded">
@@ -1424,11 +1487,22 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           >
             <span class="conv-avatar-wrap">
               <i class="conv-avatar" :style="avatarStyle(identityOfCustomer(session.customerId))"><img v-if="identityOfCustomer(session.customerId).avatarUrl" :src="identityOfCustomer(session.customerId).avatarUrl" alt="" /><template v-else>{{ identityOfCustomer(session.customerId).initial }}</template></i>
-              <span v-if="store.sessionChannelType(session)" class="conv-channel-badge" :class="{ 'is-line': typeOf(session) === 'line' }"><ChannelBrandIcon :size="14" :type="typeOf(session)" /></span>
+              <span v-if="isSessionBlacklisted(session)" class="conv-channel-badge is-blocked" title="客户已被拉黑" aria-label="客户已被拉黑">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.6" />
+                  <path d="M3.8 3.8l8.4 8.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span v-else-if="store.sessionChannelType(session)" class="conv-channel-badge" :class="{ 'is-line': typeOf(session) === 'line' }"><ChannelBrandIcon :size="14" :type="typeOf(session)" /></span>
             </span>
             <span class="conv-body">
               <span class="conv-top">
-                <b>{{ displayCustomerName(session.customerId) }}</b>
+                <span class="conv-name-wrap">
+                  <b>{{ displayCustomerName(session.customerId) }}</b>
+                  <span v-if="store.isSessionMuted(session.id, access.currentId)" class="conv-mute-icon" title="已静音" aria-label="已静音">
+                    <QIcon name="bell-off" :size="12" />
+                  </span>
+                </span>
                 <span class="conv-top-right">
                   <time v-if="waitLabel(session)" class="wait-time">{{ waitLabel(session) }}</time>
                   <time v-else>{{ formatChatTime(store.lastMessage(session)?.sentAt || session.createdAt, viewerOffset) }}</time>
@@ -1479,16 +1553,49 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
           </div>
         </div>
         <div class="head-actions">
+          <button
+            v-if="canMuteActive"
+            type="button"
+            class="mute-action-btn"
+            :class="{ 'is-muted': activeMuted }"
+            @click="toggleMuteActive"
+          >
+            <QIcon :name="activeMuted ? 'bell-off' : 'bell'" :size="14" />
+            <span>{{ activeMuted ? '取消静音' : '静音' }}</span>
+          </button>
           <button type="button" class="icon-action info-toggle" :aria-label="detailOpen ? '收起客户详情' : '展开客户详情'" :title="detailOpen ? '收起客户详情' : '展开客户详情'" @click="detailOpen = !detailOpen"><QiUser :size="18" /></button>
-          <ElDropdown v-if="active.status !== 'ended'" trigger="click" placement="bottom-end" popper-class="inbox-more-menu" @command="onMoreCommand">
+          <ElDropdown v-if="showMoreMenu" trigger="click" placement="bottom-end" popper-class="inbox-more-menu" @command="onMoreCommand">
             <button class="icon-action" aria-label="更多操作"><QiMore :size="18" /></button>
             <template #dropdown>
               <ElDropdownMenu>
-                <ElDropdownItem command="transfer" :disabled="!access.permissions.transfer">
+                <ElDropdownItem v-if="active.status !== 'ended'" command="transfer" :disabled="!access.permissions.transfer">
                   <QiTransfer :size="14" /><span>转接</span>
                 </ElDropdownItem>
-                <ElDropdownItem command="end" :divided="true" :disabled="!access.permissions.end">
+                <ElDropdownItem v-if="active.status !== 'ended'" command="end" :divided="true" :disabled="!access.permissions.end">
                   <QiCrossCircleCenter :size="14" /><span>结束</span>
+                </ElDropdownItem>
+                <ElDropdownItem
+                  v-if="canManageBlacklist && !activeBlacklisted"
+                  command="blacklist"
+                  :divided="active.status !== 'ended'"
+                  class="is-danger-item"
+                >
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M3.8 3.8l8.4 8.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                  <span>加入黑名单</span>
+                </ElDropdownItem>
+                <ElDropdownItem
+                  v-else-if="canManageBlacklist && activeBlacklisted"
+                  command="unblacklist"
+                  :divided="active.status !== 'ended'"
+                >
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M3.8 3.8l8.4 8.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                  <span>移出黑名单</span>
                 </ElDropdownItem>
               </ElDropdownMenu>
             </template>
@@ -1629,10 +1736,13 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 
       <footer v-if="active.status === 'ended'" class="recall-bar">
         <div class="recall-copy">
-          <p>已结束的会话</p>
+          <p :class="{ 'is-blacklisted-tip': activeBlacklisted }">{{ activeBlacklisted ? '该客户已被拉黑' : '已结束的会话' }}</p>
           <small v-if="recallBar?.disabled" class="recall-hint">{{ recallBar.hint }}</small>
         </div>
-        <ElButton class="ui-btn-secondary recall-btn" :disabled="recallBar?.disabled" @click="recallAction">{{ recallBar?.label }}</ElButton>
+        <div class="recall-actions">
+          <ElButton v-if="activeBlacklisted && canManageBlacklist" class="ui-btn-outline" @click="unblacklistActive">移出</ElButton>
+          <ElButton v-if="!activeBlacklisted || access.permissions.recall" class="ui-btn-secondary recall-btn" :disabled="recallBar?.disabled" @click="recallAction">{{ recallBar?.label }}</ElButton>
+        </div>
       </footer>
       <footer v-else-if="isMineActive" class="composer">
         <div v-if="transPreviewVisible" class="trans-preview">
@@ -1957,10 +2067,18 @@ const editable = computed(() => access.isAdmin && access.permissions.customers !
 /* 仅 LINE 角标：去掉白底/边框，图标铺满圆形 */
 .conv-channel-badge.is-line { padding: 0; background: transparent; border: 0; }
 .conv-channel-badge.is-line :deep(.channel-brand-icon) { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.conv-channel-badge.is-blocked { color: #fff; background: #dc2626; border: 1.5px solid #fff; }
 .conv-avatar img, .head-avatar img, .msg-avatar img, .summary-avatar img, .client-preview header i img, .client-msg i img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 .conv-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .conv-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
-.conv-top b { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.conv-name-wrap { display: inline-flex; flex: 1; gap: 4px; align-items: center; min-width: 0; }
+.conv-top b { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.conv-mute-icon { display: inline-flex; flex: 0 0 auto; align-items: center; color: var(--ink-3); }
+.mute-action-btn { display: inline-flex; gap: 5px; align-items: center; height: 32px; padding: 0 10px; color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; background: var(--surface-muted); border: 1px solid transparent; border-radius: 8px; transition: color 0.15s ease, background-color 0.15s ease; }
+.mute-action-btn:hover { color: var(--ink); background: var(--surface-control); }
+.mute-action-btn.is-muted { color: var(--ink); background: #e8e8ec; }
+.recall-actions { display: flex; flex: 0 0 auto; gap: 8px; align-items: center; }
+.recall-copy p.is-blacklisted-tip { color: #dc2626; font-weight: 500; }
 .conv-top-right { display: flex; flex: 0 0 auto; gap: 4px; align-items: center; }
 .conv-top time { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .conv-top time.wait-time { color: var(--ink-3); }
@@ -2222,6 +2340,8 @@ a.attachment-name { text-decoration: underline; }
 :global(.inbox-more-menu .el-dropdown-menu) { padding: 0; background: transparent; }
 :global(.inbox-more-menu .el-dropdown-menu__item) { display: flex; gap: 8px; align-items: center; min-width: 132px; padding: 9px 12px; color: #131317; font-size: 13px; border-radius: 8px; }
 :global(.inbox-more-menu .el-dropdown-menu__item:not(.is-disabled):hover) { color: #131317; background: #f5f5f5; }
+:global(.inbox-more-menu .el-dropdown-menu__item.is-danger-item) { color: #dc2626; }
+:global(.inbox-more-menu .el-dropdown-menu__item.is-danger-item:not(.is-disabled):hover) { color: #dc2626; background: #fef2f2; }
 :global(.inbox-more-menu .el-dropdown-menu__item--divided) { margin-top: 4px; border-top: 1px solid #ececed; }
 :global(.inbox-more-menu .el-dropdown-menu__item--divided::before) { display: none; }
 

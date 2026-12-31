@@ -152,11 +152,12 @@ export const useMessengerStore = defineStore('im-support-messenger', () => {
     return channels.toggle(pageId, enabled);
   }
 
-  function updateTeam(pageId: string, teamId: string): { error?: string } {
+  function updateTeam(pageId: string, teamId: string, aiPriorityReception?: boolean): { error?: string } {
     const page = pageById(pageId);
     if (!page) return { error: '主页不存在，请刷新后重试' };
     if (!channels.validTeams.some((team) => team.id === teamId)) return { error: '所选团队已不存在，请重新选择' };
     page.teamId = teamId;
+    if (aiPriorityReception !== undefined) page.aiPriorityReception = aiPriorityReception;
     save(page);
     return {};
   }

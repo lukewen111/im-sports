@@ -21,6 +21,7 @@ export type WidgetIcon = 'custom' | 'message' | 'message-dark' | 'message-line';
 
 export interface Team { accepting: boolean; avatar?: string; color?: string; id: string; name: string; status: 'active' | 'invalid' }
 export interface Channel {
+  aiPriorityReception: boolean;
   allowedDomains: string[]; botToken?: string; brandAvatar?: string; brandName: string;
   brandSignature: string; browserPushEnabled: boolean; chatPageUrl?: string; createdAt: string; enabled: boolean; id: string; installCode?: string;
   installCheckedAt?: string; installStatus?: 'success' | 'unchecked'; language: string; name: string; soundEnabled: boolean; teamId?: string;
@@ -76,6 +77,7 @@ export const teams: Team[] = [
 
 const now = () => new Date().toISOString();
 const defaults = (type: ChannelType, id: string): Omit<Channel, 'createdAt' | 'id' | 'name' | 'type' | 'updatedAt'> => ({
+  aiPriorityReception: true,
   allowedDomains: [], brandName: 'IM Support', brandSignature: '有问题？我们随时为您提供帮助。', browserPushEnabled: false, enabled: true, teamId: DEFAULT_TEAM_ID,
   installCode: type === 'web-widget' ? `<script src="https://cdn.example.com/widget.js" data-channel="${id}" async></script>` : undefined,
   installStatus: type === 'web-widget' ? 'unchecked' : undefined, language: '自动', soundEnabled: true, themeColor: '#1c1f26',
@@ -83,7 +85,7 @@ const defaults = (type: ChannelType, id: string): Omit<Channel, 'createdAt' | 'i
   widgetMobilePosition: 'bottom-right', widgetMobileVisible: true, widgetOffsetX: 24, widgetOffsetY: 24, widgetPosition: 'bottom-right',
 });
 const extraSeedChannels: Channel[] = [
-  { ...defaults('telegram', 'channel-telegram-sales'), botToken: '223456789:mock_telegram_sales_bot', createdAt: '2026-10-18T11:05:00.000Z', id: 'channel-telegram-sales', name: 'TG 售前咨询', teamId: '100002', telegramBotId: '223456789', type: 'telegram', updatedAt: now() },
+  { ...defaults('telegram', 'channel-telegram-sales'), aiPriorityReception: false, botToken: '223456789:mock_telegram_sales_bot', createdAt: '2026-10-18T11:05:00.000Z', id: 'channel-telegram-sales', name: 'TG 售前咨询', teamId: '100002', telegramBotId: '223456789', type: 'telegram', updatedAt: now() },
   { ...defaults('telegram', 'channel-telegram-support'), botToken: '323456789:mock_telegram_support_bot', createdAt: '2026-10-17T09:40:00.000Z', id: 'channel-telegram-support', name: 'TG 官网客服', teamId: DEFAULT_TEAM_ID, telegramBotId: '323456789', type: 'telegram', updatedAt: now() },
   { ...defaults('telegram', 'channel-telegram-campaign'), botToken: '423456789:mock_telegram_campaign_bot', createdAt: '2026-10-16T16:22:00.000Z', id: 'channel-telegram-campaign', name: 'TG 活动通知', teamId: '100003', telegramBotId: '423456789', type: 'telegram', updatedAt: now() },
   { ...defaults('telegram', 'channel-telegram-global'), botToken: '523456789:mock_telegram_global_bot', createdAt: '2026-10-15T08:12:00.000Z', id: 'channel-telegram-global', name: 'TG 海外支持', teamId: '100002', telegramBotId: '523456789', type: 'telegram', updatedAt: now() },
@@ -177,7 +179,7 @@ const LINE_SEED_KEY = 'im-support-vben:line-channels-seeded-v1';
 export function normalizeChannel(input: Partial<Channel> & { id: string; name: string; type: ChannelType }): Channel {
   const base = defaults(input.type, input.id);
   const teamId = normalizeTeamId(input.teamId);
-  const value = { ...base, createdAt: input.createdAt || now(), updatedAt: input.updatedAt || input.createdAt || now(), ...input, teamId } as Channel;
+  const value = { ...base, createdAt: input.createdAt || now(), updatedAt: input.updatedAt || input.createdAt || now(), ...input, aiPriorityReception: input.aiPriorityReception ?? true, teamId } as Channel;
   if (value.type === 'chat-page') value.chatPageUrl = `/chat/${teamId}`;
   if (value.type === 'messenger') value.connectionStatus = value.connectionStatus || 'connected';
   if (value.type === 'line') {

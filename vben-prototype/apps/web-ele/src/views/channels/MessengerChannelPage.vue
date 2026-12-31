@@ -36,6 +36,7 @@ const bindIds = ref<string[]>([]);
 const bindTeams = ref<Record<string, string>>({});
 const teamTarget = ref<Channel>();
 const teamValue = ref('');
+const teamAiPriority = ref(true);
 const disconnectTarget = ref<Channel>();
 const deleteTarget = ref<Channel>();
 const unbindVisible = ref(false);
@@ -100,13 +101,14 @@ onActivated(consumeAuthResult);
 function openTeamDialog(item: Channel) {
   teamTarget.value = item;
   teamValue.value = item.teamId || DEFAULT_TEAM_ID;
+  teamAiPriority.value = item.aiPriorityReception ?? true;
 }
 function saveTeam() {
   if (!teamTarget.value) return;
-  const result = messenger.updateTeam(teamTarget.value.id, teamValue.value);
+  const result = messenger.updateTeam(teamTarget.value.id, teamValue.value, teamAiPriority.value);
   if (result.error) return ElMessage.error(result.error);
   teamTarget.value = undefined;
-  ElMessage.success('接待团队已更新');
+  ElMessage.success('渠道配置已更新');
 }
 
 /* 启用状态：提交期间禁止重复切换，失败时恢复原状态并提示 */
@@ -221,6 +223,14 @@ function confirmUnbind() {
               <span v-else class="agent-cell"><TeamAvatar :team="channels.resolveTeam(scope.row.teamId)" />{{ teamName(scope.row) }}</span>
             </template>
           </ElTableColumn>
+          <ElTableColumn label="AI 优先接待" min-width="110">
+            <template #default="scope">
+              <span v-if="isMessengerFirstConnection(scope.row)" class="cell-dash">-</span>
+              <span v-else class="ui-tag" :class="scope.row.aiPriorityReception !== false ? 'is-soft is-success' : 'is-neutral'">
+                {{ scope.row.aiPriorityReception !== false ? '开启' : '关闭' }}
+              </span>
+            </template>
+          </ElTableColumn>
           <ElTableColumn label="Messenger 链接" min-width="110">
             <template #default="scope"><ElButton class="ui-btn-outline" @click="openLink(scope.row)">打开</ElButton></template>
           </ElTableColumn>
@@ -291,8 +301,14 @@ function confirmUnbind() {
         <ElFormItem label="接待团队">
           <ChannelOptionSelect v-model="teamValue" :options="teamOptions" placeholder="选择接待团队" variant="team" />
         </ElFormItem>
+        <div class="channel-ai-priority-row">
+          <div class="channel-ai-priority-copy">
+            <strong>AI 成员优先接待</strong>
+            <p>开启后客户进线优先由可用 AI 成员接待，关闭后仅由人工接待。</p>
+          </div>
+          <ElSwitch v-model="teamAiPriority" />
+        </div>
       </ElForm>
-      <p class="dialog-copy">修改接待团队仅影响后续新建会话，已有会话不受影响。</p>
       <template #footer>
         <ElButton class="ui-btn-outline" @click="teamTarget = undefined">取消</ElButton>
         <ElButton type="primary" @click="saveTeam">保存</ElButton>

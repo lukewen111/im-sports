@@ -22,7 +22,7 @@ export type SessionStatus = 'active' | 'ended' | 'pending';
 export type MessageRole = 'agent' | 'ai' | 'customer' | 'system';
 export type MessageKind = 'attachment' | 'audio' | 'emoji' | 'image' | 'location' | 'sticker' | 'system' | 'text' | 'unsupported' | 'video';
 export type MessageStatus = 'failed' | 'sending' | 'sent';
-export type SystemEventType = 'assigned' | 'ended' | 'native' | 'pending' | 'session-start';
+export type SystemEventType = 'assigned' | 'blacklisted' | 'ended' | 'native' | 'pending' | 'session-start' | 'unblacklisted';
 
 export interface DemoTranslation {
   /** true 表示译文来自客服话术语料，false 表示命中预置词条；UI 据此保留翻译状态。 */
@@ -57,7 +57,7 @@ export interface DemoLocation {
   title: string;
 }
 
-export type SessionEndKind = 'manual' | 'other' | 'timeout';
+export type SessionEndKind = 'blacklist' | 'manual' | 'other' | 'timeout';
 
 export interface DemoMessage {
   attachment?: DemoAttachment;
@@ -242,8 +242,8 @@ export interface NotificationState extends MemberNotificationSettings {
   lastTrigger?: NotificationTrigger;
 }
 
-// v16 升级体验优化演示种子：支持个人独立未读、等待回复计时、手动/超时结束事件、同客户连续已结束会话及多语种回复翻译。
-const KEY = 'im-support-vben:service-demo-v16';
+// v17 升级：新增客户黑名单（按渠道实例+客户）、个人会话静音与渠道 AI 成员优先接待演示状态。
+const KEY = 'im-support-vben:service-demo-v17';
 const LANGUAGES = ['简体中文', '繁体中文', '英语', '越南语', '泰语', '高棉语', '缅甸语', '老挝语', '西班牙语'];
 const seedAutoMessages = (): AutoMessageSettings => ({
   assign: [{ content: 'Your session has been assigned to a customer service representative who will assist you shortly.', id: 'auto-assign-1', language: '英语' }],
@@ -272,9 +272,11 @@ const normalizeLanguage = (value?: string) => {
 
 interface PersistedState {
   autoMessages: AutoMessageSettings;
+  blacklistedKeys: string[];
   customers: DemoCustomer[];
   memberNotifications: Record<string, MemberNotificationSettings>;
   memberTranslations: Record<string, MemberTranslationSettings>;
+  mutedSessionsByAccount: Record<string, string[]>;
   personal: Record<string, PersonalSettings>;
   reception: ReceptionSettings;
   runtimeNotifications: Record<string, NotificationTrigger>;
@@ -352,12 +354,127 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   const memberTranslations = ref<Record<string, MemberTranslationSettings>>(saved.memberTranslations || {});
   const runtimeNotifications = ref<Record<string, NotificationTrigger>>(saved.runtimeNotifications || {});
 
-  watch([customers, sessions, reception, personal, memberNotifications, memberTranslations, runtimeNotifications, autoMessages], () => {
-    localStorage.setItem(KEY, JSON.stringify({
-      autoMessages: autoMessages.value, customers: customers.value, sessions: sessions.value, reception: reception.value, personal: personal.value,
-      memberNotifications: memberNotifications.value, memberTranslations: memberTranslations.value, runtimeNotifications: runtimeNotifications.value,
-    }));
+  const blacklistKey = (channelId: string, customerId: string) => `${channelId}::${customerId}`;
+  const defaultBlacklisted = (): string[] => {
+    const sample = sessions.value.find((s) => s.id === 'session-20261104007');
+    if (!sample) return [];
+    const endEvt = [...sample.messages].reverse().find((m) => m.eventType === 'ended');
+    if (endEvt) {
+      endEvt.eventType = 'blacklisted';
+      endEvt.content = '客户被 卢森堡 拉黑';
+      endEvt.endedByKind = 'blacklist';
+      endEvt.endedByName = '卢森堡';
+    }
+    sample.endedReason = '客户被拉黑';
+    sample.endedByKind = 'blacklist';
+    sample.endedByName = '卢森堡';
+    return [blacklistKey(sample.channelId, sample.customerId)];
+  };
+  const blacklistedKeys = ref<string[]>(
+    Array.isArray(saved.blacklistedKeys) ? saved.blacklistedKeys : defaultBlacklisted(),
+  );
+  const mutedSessionsByAccount = ref<Record<string, string[]>>(
+    saved.mutedSessionsByAccount ?? { 'member-owner': ['session-20261104001'] },
+  );
+
+  let lastSerialized = '';
+  watch([customers, sessions, reception, personal, memberNotifications, memberTranslations, runtimeNotifications, autoMessages, blacklistedKeys, mutedSessionsByAccount], () => {
+    const serialized = JSON.stringify({
+      autoMessages: autoMessages.value, blacklistedKeys: blacklistedKeys.value, customers: customers.value, sessions: sessions.value, reception: reception.value, personal: personal.value,
+      memberNotifications: memberNotifications.value, memberTranslations: memberTranslations.value, mutedSessionsByAccount: mutedSessionsByAccount.value, runtimeNotifications: runtimeNotifications.value,
+    });
+    if (serialized === lastSerialized) return;
+    lastSerialized = serialized;
+    localStorage.setItem(KEY, serialized);
   }, { deep: true });
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (event) => {
+      if (event.key !== KEY || !event.newValue || event.newValue === lastSerialized) return;
+      try {
+        const next = JSON.parse(event.newValue) as Partial<PersistedState>;
+        lastSerialized = event.newValue;
+        if (Array.isArray(next.customers)) customers.value = next.customers;
+        if (Array.isArray(next.sessions)) sessions.value = next.sessions;
+        if (Array.isArray(next.blacklistedKeys)) blacklistedKeys.value = next.blacklistedKeys;
+        if (next.mutedSessionsByAccount) mutedSessionsByAccount.value = next.mutedSessionsByAccount;
+        if (next.runtimeNotifications) runtimeNotifications.value = next.runtimeNotifications;
+      } catch {
+        // 忽略非法跨标签快照
+      }
+    });
+  }
+
+  const isBlacklisted = (channelId?: string, customerId?: string) => Boolean(channelId && customerId && blacklistedKeys.value.includes(blacklistKey(channelId, customerId)));
+  const isSessionMuted = (sessionId?: string, accountId?: string) => Boolean(sessionId && accountId && mutedSessionsByAccount.value[accountId]?.includes(sessionId));
+
+  function clearMuteForSession(sessionId: string) {
+    const next: Record<string, string[]> = {};
+    for (const [accountId, list] of Object.entries(mutedSessionsByAccount.value)) {
+      const filtered = list.filter((id) => id !== sessionId);
+      if (filtered.length) next[accountId] = filtered;
+    }
+    mutedSessionsByAccount.value = next;
+  }
+
+  function toggleSessionMute(sessionId: string, accountId: string): { error?: string; muted: boolean } {
+    const session = sessionById(sessionId);
+    if (!session || session.status === 'ended') return { error: '已结束会话不可设置静音。', muted: false };
+    if (isBlacklisted(session.channelId, session.customerId)) return { error: '已拉黑客户的会话不可设置静音。', muted: false };
+    const list = mutedSessionsByAccount.value[accountId] || [];
+    if (list.includes(sessionId)) {
+      mutedSessionsByAccount.value = { ...mutedSessionsByAccount.value, [accountId]: list.filter((id) => id !== sessionId) };
+      return { muted: false };
+    }
+    mutedSessionsByAccount.value = { ...mutedSessionsByAccount.value, [accountId]: [...list, sessionId] };
+    return { muted: true };
+  }
+
+  /** PRD 3.1.2：拉黑客户（按渠道实例 + 客户身份生效，自动结束进行中/待分配会话并按归属写系统消息） */
+  function blacklistCustomer(sessionId: string, operatorId: string, operatorName?: string): { changed: boolean; endedSessionId?: string; error?: string } {
+    const source = sessionById(sessionId);
+    if (!source) return { changed: false, error: '会话不存在。' };
+    const key = blacklistKey(source.channelId, source.customerId);
+    if (blacklistedKeys.value.includes(key)) return { changed: false };
+    const actor = operatorName || team.memberById(operatorId)?.name || '管理员';
+    const at = nowIso();
+    blacklistedKeys.value = [...blacklistedKeys.value, key];
+
+    const openSessions = sessions.value.filter(
+      (item) => item.channelId === source.channelId && item.customerId === source.customerId && item.status !== 'ended',
+    );
+    if (openSessions.length > 0) {
+      openSessions.forEach((openSession) => {
+        openSession.status = 'ended';
+        openSession.endedAt = at;
+        openSession.endedReason = '客户被拉黑';
+        openSession.endedByKind = 'blacklist';
+        openSession.endedByName = actor;
+        openSession.queueEnteredAt = undefined;
+        openSession.waitingReplySince = undefined;
+        openSession.unread = 0;
+        clearMuteForSession(openSession.id);
+        pushEvent(openSession, 'blacklisted', `客户被 ${actor} 拉黑`, at, { endedAt: at, endedByKind: 'blacklist', endedByName: actor });
+      });
+      return { changed: true, endedSessionId: openSessions[0]!.id };
+    }
+
+    pushEvent(source, 'blacklisted', `客户被 ${actor} 拉黑`, at, { endedByName: actor });
+    return { changed: true };
+  }
+
+  /** PRD 3.1.2 & 3.1.4：移出黑名单（直接生效，仅在发起操作的会话记录一条移出系统消息） */
+  function unblacklistCustomer(sessionId: string, operatorId: string, operatorName?: string): { changed: boolean; error?: string } {
+    const source = sessionById(sessionId);
+    if (!source) return { changed: false, error: '会话不存在。' };
+    const key = blacklistKey(source.channelId, source.customerId);
+    if (!blacklistedKeys.value.includes(key)) return { changed: false };
+    const actor = operatorName || team.memberById(operatorId)?.name || '管理员';
+    const at = nowIso();
+    blacklistedKeys.value = blacklistedKeys.value.filter((item) => item !== key);
+    pushEvent(source, 'unblacklisted', `客户被 ${actor} 移出黑名单`, at, { endedByName: actor });
+    return { changed: true };
+  }
 
   const customerById = (id?: string) => customers.value.find((item) => item.id === id);
   const sessionById = (id?: string) => sessions.value.find((item) => item.id === id);
@@ -524,9 +641,18 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     return assignSession(session, memberId);
   }
 
+  function availableAiForTeam(teamId: string) {
+    return team.aiMembers.find((member) => member.enabled !== false && member.online && !member.exception && member.teamIds.includes(teamId));
+  }
+
   function autoAssign(session: DemoSession) {
-    const ai = team.aiMembers.find((member) => member.enabled !== false && member.online && member.teamIds.includes(session.teamId));
-    if (ai) return assignSession(session, ai.id);
+    if (isBlacklisted(session.channelId, session.customerId)) return '客户已被拉黑。';
+    const channel = channelById(session.channelId);
+    const aiPriority = channel ? channel.aiPriorityReception !== false : true;
+    if (aiPriority) {
+      const ai = availableAiForTeam(session.teamId);
+      if (ai) return assignSession(session, ai.id);
+    }
     const humans = team.humans
       .filter((member) => member.enabled && member.online && member.teamIds.includes(session.teamId))
       .sort((left, right) => sessions.value.filter((item) => item.status === 'active' && item.assigneeId === left.id).length
@@ -534,6 +660,64 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     const candidate = humans[0];
     return candidate ? assignSession(session, candidate.id) : '当前没有可接待的成员。';
   }
+
+  /**
+   * PRD 3.3.3：渠道开启 AI 优先接待或团队变为有可用 AI 时，
+   * 仅对本场从未由 AI 或人工接待过、仍在待分配、未拉黑的首次排队会话按等待时长从长到短重新分配。
+   */
+  function reassignEligiblePendingSessions(scope: { channelId?: string; teamId?: string }): string[] {
+    const eligible = sessions.value
+      .filter((session) => {
+        if (session.status !== 'pending' || session.everAssigned || session.assigneeId) return false;
+        if (isBlacklisted(session.channelId, session.customerId)) return false;
+        if (scope.channelId && session.channelId !== scope.channelId) return false;
+        if (scope.teamId && session.teamId !== scope.teamId) return false;
+        const channel = channelById(session.channelId);
+        if (channel && channel.aiPriorityReception === false) return false;
+        return Boolean(availableAiForTeam(session.teamId));
+      })
+      .toSorted((left, right) => {
+        const leftMs = Date.parse(left.queueEnteredAt || left.createdAt);
+        const rightMs = Date.parse(right.queueEnteredAt || right.createdAt);
+        return leftMs - rightMs;
+      });
+    const assignedIds: string[] = [];
+    for (const session of eligible) {
+      // 分配前再次校验会话状态（AT-35）
+      if (session.status !== 'pending' || session.everAssigned || isBlacklisted(session.channelId, session.customerId)) continue;
+      const err = autoAssign(session);
+      if (!err) assignedIds.push(session.id);
+    }
+    return assignedIds;
+  }
+
+  watch(
+    () => channels.channels.map((item) => `${item.id}:${item.aiPriorityReception !== false ? '1' : '0'}`),
+    (nextList, prevList) => {
+      if (!prevList) return;
+      const prevMap = new Map(prevList.map((entry) => entry.split(':') as [string, string]));
+      for (const entry of nextList) {
+        const [channelId, flag] = entry.split(':') as [string, string];
+        if (flag === '1' && prevMap.get(channelId) === '0') {
+          reassignEligiblePendingSessions({ channelId });
+        }
+      }
+    },
+  );
+
+  watch(
+    () => team.teams.map((t) => `${t.id}:${availableAiForTeam(t.id) ? '1' : '0'}`),
+    (nextList, prevList) => {
+      if (!prevList) return;
+      const prevMap = new Map(prevList.map((entry) => entry.split(':') as [string, string]));
+      for (const entry of nextList) {
+        const [teamId, flag] = entry.split(':') as [string, string];
+        if (flag === '1' && prevMap.get(teamId) === '0') {
+          reassignEligiblePendingSessions({ teamId });
+        }
+      }
+    },
+  );
 
   function takeoverCheck(id: string, memberId: string): TakeoverCheck {
     const session = sessionById(id);
@@ -598,6 +782,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     session.queueEnteredAt = undefined;
     session.waitingReplySince = undefined;
     session.unread = 0;
+    clearMuteForSession(session.id);
     pushEvent(session, 'ended', '会话结束', endedAt, {
       endedAt,
       endedByKind: kind,
@@ -685,6 +870,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   function triggerNotification(sessionId: string) {
     const session = sessionById(sessionId);
     if (!session || session.status === 'ended' || session.assigneeKind !== 'human' || !session.assigneeId) return undefined;
+    if (isSessionMuted(sessionId, session.assigneeId)) return undefined;
     const previous = runtimeNotifications.value[session.assigneeId];
     const customer = customerById(session.customerId);
     const message = [...session.messages].reverse().find((item) => item.role === 'customer' && item.success);
@@ -775,7 +961,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
     const createdAt = nowIso();
     const session: DemoSession = {
       accessInfo: customer.accessInfo, assigneeId: canAssign ? member.id : undefined, assigneeKind: canAssign ? 'human' : undefined,
-      channelId: channel.id, channelType: channel.type, createdAt, everAssigned: canAssign, id: uid('session'),
+      channelId: channel.id, channelType: channel.type, createdAt, everAssigned: true, id: uid('session'),
       customerId, messages: [systemEvent('session-start', createdAt, '会话开始')], originChannelId: channel.id,
       participants: canAssign ? [member.id] : [], queueEnteredAt: canAssign ? undefined : createdAt,
       startUrl: channel.type === 'chat-page' ? channel.chatPageUrl : undefined, status: canAssign ? 'active' : 'pending', teamId, unread: 0,
@@ -792,6 +978,7 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   }) {
     const sentAt = nowIso();
     const customerId = `customer-${payload.identityId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+    if (isBlacklisted(payload.channelId, customerId)) return undefined;
     const channel = channelById(payload.channelId);
     const snapshot = channels.deletedChannelSnapshots.find((item) => item.id === payload.channelId);
     const channelType = channel?.type || snapshot?.type;
@@ -876,12 +1063,12 @@ export const useDemoServiceStore = defineStore('demo-service', () => {
   }
 
   return {
-    assign, autoAssign, autoMessages, consumeNotification, customerById, customerSessions, customers, end, endSessionsByChannel, ingestCustomerMessage,
-    isAssigneeBusinessReply, isCustomerBusinessMessage, isSystemEvent,
-    lastMessage, markRead, memberNotificationFor, memberNotifications, memberTranslationFor, memberTranslations, messageText,
-    notificationState, personal, previewTranslation, reception, recall, recentSessions, send, sessionById, sessionChannel,
-    sessionChannelType, sessionInfo, sessions, setAutoMessages, setMemberNotification, setMemberTranslation, setPending, settingsFor, takeover, takeoverCheck,
-    translateMessage, triggerNotification, unreadCountFor, updateCustomer, savePersonal, visitSummary, waitingSinceFor,
+    assign, autoAssign, autoMessages, blacklistCustomer, blacklistedKeys, consumeNotification, customerById, customerSessions, customers, end, endSessionsByChannel, ingestCustomerMessage,
+    isAssigneeBusinessReply, isBlacklisted, isCustomerBusinessMessage, isSessionMuted, isSystemEvent,
+    lastMessage, markRead, memberNotificationFor, memberNotifications, memberTranslationFor, memberTranslations, messageText, mutedSessionsByAccount,
+    notificationState, personal, previewTranslation, reassignEligiblePendingSessions, reception, recall, recentSessions, send, sessionById, sessionChannel,
+    sessionChannelType, sessionInfo, sessions, setAutoMessages, setMemberNotification, setMemberTranslation, setPending, settingsFor, takeover, takeoverCheck, toggleSessionMute,
+    translateMessage, triggerNotification, unblacklistCustomer, unreadCountFor, updateCustomer, savePersonal, visitSummary, waitingSinceFor,
   };
 });
 

@@ -52,8 +52,8 @@ describe('聊天、客户与渠道联动', () => {
   it('客户消息按渠道团队生成唯一未结束会话并累计未读', () => {
     const store = useDemoServiceStore();
     const payload = { channelId: 'channel-web-widget-main', identityId: 'visitor:test-001', sessionId: 'conversation-test', teamId: '100001' };
-    const first = store.ingestCustomerMessage({ ...payload, content: '第一条' });
-    const second = store.ingestCustomerMessage({ ...payload, content: '第二条' });
+    const first = store.ingestCustomerMessage({ ...payload, content: '第一条' })!;
+    const second = store.ingestCustomerMessage({ ...payload, content: '第二条' })!;
     expect(first.id).toBe(second.id);
     expect(first.messages.filter((message) => message.role !== 'system').map((message) => message.content)).toEqual(['第一条', '第二条']);
     expect(first.unread).toBe(2);

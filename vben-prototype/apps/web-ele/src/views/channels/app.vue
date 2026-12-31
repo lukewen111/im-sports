@@ -87,7 +87,7 @@ const previewCopy: Record<string, [string, string]> = {
 
 const detail = computed(() => detailDraft.value);
 const sectionFields: Record<DetailSection, (keyof Channel)[]> = {
-  basic: ['botToken', 'browserPushEnabled', 'language', 'name', 'teamId', 'websiteDomain'],
+  basic: ['aiPriorityReception', 'botToken', 'browserPushEnabled', 'language', 'name', 'teamId', 'websiteDomain'],
   appearance: ['brandAvatar', 'brandName', 'brandSignature', 'themeColor'],
   display: ['allowedDomains', 'widgetCustomIcon', 'widgetDesktopVisible', 'widgetIcon', 'widgetMobileOffsetX', 'widgetMobileOffsetY', 'widgetMobilePosition', 'widgetMobileVisible', 'widgetOffsetX', 'widgetOffsetY', 'widgetPosition'],
 };
@@ -416,6 +416,13 @@ watch(pageSize, () => { page.value = 1; });
                 <ElFormItem v-if="detail.type === 'telegram'" label="Bot Token"><ElInput v-model="detail.botToken" type="password" :disabled="!permissions.edit" placeholder="••••••••••••" /></ElFormItem>
                 <ElFormItem v-if="detail.type !== 'telegram'" label="界面语言"><ChannelOptionSelect v-model="detail.language" :disabled="!permissions.edit" :options="languageOptions" /></ElFormItem>
                 <ElFormItem label="接待团队"><ChannelOptionSelect v-if="detail.type !== 'chat-page'" v-model="detail.teamId" :disabled="!permissions.edit" :options="teamOptions" placeholder="选择接待团队" variant="team" /><div v-else class="readonly-team"><TeamAvatar :team="store.resolveTeam(detail.teamId)" />{{ store.resolveTeam(detail.teamId)?.name || '通用团队' }}</div></ElFormItem>
+                <div class="browser-push-card">
+                  <div class="browser-push-head">
+                    <strong>AI 成员优先接待</strong>
+                    <ElSwitch v-model="detail.aiPriorityReception" :disabled="!permissions.edit" />
+                  </div>
+                  <p>开启后客户进线优先由可用 AI 成员接待，关闭后仅由人工接待。</p>
+                </div>
                 <div v-if="detail.type !== 'telegram'" class="browser-push-card">
                   <div class="browser-push-head">
                     <strong>浏览器推送</strong>
@@ -478,6 +485,7 @@ watch(pageSize, () => { page.value = 1; });
             <div class="ui-table-viewport"><ElTable height="100%" :data="paged" class="channel-table" empty-text="暂无渠道">
                <ElTableColumn label="渠道名称" min-width="270"><template #default="scope"><div class="channel-name-cell"><ChannelGlyph :type="scope.row.type" /><span><button class="channel-title-button" @click="scope.row.type === 'telegram' ? openEdit(scope.row) : openDetail(scope.row)"><strong>{{ scope.row.name }}</strong></button><small v-if="scope.row.websiteDomain" :title="scope.row.websiteDomain"><span>{{ scope.row.websiteDomain }}</span><a :href="`https://${scope.row.websiteDomain}`" target="_blank" rel="noopener noreferrer" aria-label="访问网站" title="在新标签页访问网站"><QIcon name="external-link" :size="12" /></a></small></span></div></template></ElTableColumn>
               <ElTableColumn label="接待团队" min-width="180"><template #default="scope"><span class="agent-cell"><TeamAvatar :team="store.resolveTeam(scope.row.teamId)" />{{ store.resolveTeam(scope.row.teamId)?.name || '通用团队' }}</span></template></ElTableColumn>
+              <ElTableColumn label="AI 优先接待" width="110"><template #default="scope"><span class="ui-tag" :class="scope.row.aiPriorityReception !== false ? 'is-soft is-success' : 'is-neutral'">{{ scope.row.aiPriorityReception !== false ? '开启' : '关闭' }}</span></template></ElTableColumn>
               <ElTableColumn label="创建时间" width="180"><template #default="scope">{{ formatDate(scope.row.createdAt) }}</template></ElTableColumn>
               <ElTableColumn v-if="activeType === 'web-widget'" label="状态" width="110"><template #default="scope"><span class="ui-tag" :class="scope.row.installStatus === 'success' ? 'is-soft is-success' : 'is-neutral'"><i class="ui-tag__dot" :class="scope.row.installStatus === 'success' ? 'is-success' : 'is-muted'"></i>{{ scope.row.installStatus === 'success' ? '已连接' : '未连接' }}</span></template></ElTableColumn>
                <ElTableColumn label="启用状态" width="110"><template #default="scope"><ElSwitch :model-value="scope.row.enabled" :disabled="!permissions.toggle" @change="(value) => toggle(scope.row, Boolean(value))" /></template></ElTableColumn>
@@ -496,6 +504,13 @@ watch(pageSize, () => { page.value = 1; });
       <ElFormItem v-if="draft.type === 'telegram'" label="Bot Token"><ElInput v-model="draft.botToken" type="password" :placeholder="editingId ? '••••••••••••（留空表示不更换）' : '123456789:token'" @input="formTokenChanged = true" /><small class="field-tip">已保存 Token 不可查看或复制；更换时请重新输入完整 Token。</small></ElFormItem>
       <ElFormItem v-if="draft.type !== 'telegram'" label="界面语言"><ChannelOptionSelect v-model="draft.language" :options="languageOptions" /></ElFormItem>
       <ElFormItem label="接待团队"><ChannelOptionSelect v-model="draft.teamId" :options="teamOptions" placeholder="选择接待团队" variant="team" /></ElFormItem>
+      <div class="channel-ai-priority-row">
+        <div class="channel-ai-priority-copy">
+          <strong>AI 成员优先接待</strong>
+          <p>开启后客户进线优先由可用 AI 成员接待，关闭后仅由人工接待。</p>
+        </div>
+        <ElSwitch v-model="draft.aiPriorityReception" />
+      </div>
       <p v-if="formError" class="form-error">{{ formError }}</p>
     </ElForm><template #footer><ElButton class="ui-btn-outline" @click="closeForm">取消</ElButton><ElButton type="primary" :loading="formSubmitting" :disabled="!formDirty" @click="submitForm">{{ editingId ? '保存' : channelMeta[draft.type].addLabel }}</ElButton></template>
 </ElDialog>
